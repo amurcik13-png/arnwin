@@ -1012,7 +1012,7 @@
 
   // --- Three.js Renderer & Scene ---
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -1228,6 +1228,15 @@
   sunLight.shadow.bias = -0.0005;
   scene.add(sunLight); scene.add(sunLight.target);
 
+  // Pool of 2 Real Dynamic Streetlamp PointLights (fast 100 FPS shader cost while lighting asphalt & hood!)
+  const streetLampLights = [];
+  for (let i = 0; i < 2; i++) {
+    const pl = new THREE.PointLight(0xffcb85, 2.4, 46, 1.45);
+    pl.position.set(0, -100, 0);
+    scene.add(pl);
+    streetLampLights.push(pl);
+  }
+
   const starGeo = new THREE.BufferGeometry();
   const starPos = [];
   for (let i = 0; i < 550; i++) {
@@ -1238,14 +1247,14 @@
   const starMat = new THREE.PointsMaterial({ color: 0xe8f3ff, size: 1.5, transparent: true, opacity: 0, fog: false });
   scene.add(new THREE.Points(starGeo, starMat));
 
-  // --- Infinite Procedural Asphalt Highway ---
-  const ROAD_HALF_W = 6.2, CHUNK_LEN = 48, CHUNK_SEGS = 18, CHUNKS_AHEAD = 7, CHUNKS_BEHIND = 3;
+  // --- Infinite Procedural Scenic Alpine Highway ---
+  const ROAD_HALF_W = 6.6, CHUNK_LEN = 48, CHUNK_SEGS = 18, CHUNKS_AHEAD = 6, CHUNKS_BEHIND = 2;
 
   function getRoadCenterX(z) {
-    return Math.sin(z * 0.0068) * 46 + Math.sin(z * 0.0175 + 1.1) * 19 + Math.cos(z * 0.0032 - 0.6) * 26 - 21.5;
+    return Math.sin(z * 0.0062) * 48 + Math.sin(z * 0.0155 + 1.2) * 18 + Math.cos(z * 0.0028 - 0.5) * 28 - 22.0;
   }
   function getRoadHeight(z) {
-    return Math.sin(z * 0.0085) * 4.4 + Math.cos(z * 0.021 + 0.6) * 1.5 + Math.sin(z * 0.0034) * 2.6;
+    return Math.sin(z * 0.0078) * 3.8 + Math.cos(z * 0.018 + 0.5) * 1.2 + Math.sin(z * 0.0030) * 2.2;
   }
   function getTerrainHeight(x, z) {
     const rx = getRoadCenterX(z), ry = getRoadHeight(z);
@@ -1426,7 +1435,9 @@
       const wMesh = new THREE.Mesh(wGeo, snowGroundMat); wMesh.receiveShadow = true; group.add(wMesh);
     }
 
-    // Reflective guide posts + Steel W-Beam Highway Guardrails + Curve Chevrons + Streetlamps!
+    // Clean, Minimalist AAA Scenic Highway Props:
+    // Sleek metallic guardrails on outer curves, subtle reflective guideposts, atmospheric warm streetlamps with soft glow halos,
+    // and natural layered winter spruce forest set back from the road (ZERO cheap boxes/cabins/clutter!)
     for (let i = 0; i < CHUNK_SEGS; i += 3) {
       const z = zStart - i * dz, cx = getRoadCenterX(z), y = getRoadHeight(z);
       const zNext = zStart - Math.min(CHUNK_SEGS, i + 3) * dz;
@@ -1434,169 +1445,114 @@
       const segDx = cxNext - cx, segDz = zNext - z;
       const segLen = Math.hypot(segDx, segDz);
       const segAng = Math.atan2(segDx, segDz);
-      // Detect road curvature to place guardrails & chevron signs on outer bends!
       const curv = getRoadCenterX(z - 8) - 2 * cx + getRoadCenterX(z + 8);
 
       for (let side of [-1, 1]) {
-        const px = cx + side * (ROAD_HALF_W + 0.55);
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.92, 0.10), postWhiteMat);
-        post.position.set(px, y + 0.44, z); group.add(post);
-        const ref = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.16, 0.11), postRedMat);
-        ref.position.set(px, y + 0.76, z); group.add(ref);
+        const px = cx + side * (ROAD_HALF_W + 0.65);
+        // Subtle European roadside reflective bollard (only every 6th seg so clean & uncluttered)
+        if (i % 6 === 0) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.82, 0.08), postWhiteMat);
+          post.position.set(px, y + 0.40, z); group.add(post);
+          const ref = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.12, 0.086), postRedMat);
+          ref.position.set(px, y + 0.70, z); group.add(ref);
+        }
 
-        // Metallic Highway Guardrail on outer curves & bridges
-        if ((curv * side < -0.18 || (chunkIdx % 3 === 0)) && segLen > 0.5) {
-          const gRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, segLen + 0.15), guardrailMat);
-          gRail.position.set((px + (cxNext + side * (ROAD_HALF_W + 0.55))) * 0.5, (y + yNext) * 0.5 + 0.62, (z + zNext) * 0.5);
+        // Sleek continuous metallic highway guardrail along sweeping outer curves
+        if (curv * side < -0.14 && segLen > 0.5) {
+          const gPost = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.76, 0.06), guardrailMat);
+          gPost.position.set(px, y + 0.36, z); group.add(gPost);
+          const gRail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.22, segLen + 0.18), guardrailMat);
+          gRail.position.set((px + (cxNext + side * (ROAD_HALF_W + 0.65))) * 0.5, (y + yNext) * 0.5 + 0.58, (z + zNext) * 0.5);
           gRail.rotation.y = segAng;
           group.add(gRail);
         }
-
-        // Yellow Curve Chevron Sign (>>>) on sharper bends!
-        if (i % 6 === 0 && curv * side < -0.35) {
-          const chevPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.5, 6), lampPoleMat);
-          chevPole.position.set(cx + side * (ROAD_HALF_W + 1.05), y + 0.75, z); group.add(chevPole);
-          const chevSign = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.68, 0.05), chevronMat);
-          chevSign.position.set(cx + side * (ROAD_HALF_W + 1.05), y + 1.52, z);
-          chevSign.rotation.y = side > 0 ? -0.35 : 0.35;
-          group.add(chevSign);
-        }
       }
     }
 
-    // Warm Glowing Highway Streetlamps (alternating sides every chunk for awesome sense of speed & cozy dusk/night vibe!)
-    {
-      const lSide = (chunkIdx % 2 === 0) ? 1 : -1;
+    // Sleek Architectural Alpine Highway Streetlamps with Warm Atmospheric Glow Halo (every 2nd chunk, alternating sides)
+    if (chunkIdx % 2 === 0) {
+      const lSide = (Math.floor(chunkIdx / 2) % 2 === 0) ? 1 : -1;
       const lz = zStart - CHUNK_LEN * 0.5;
       const lcx = getRoadCenterX(lz), ly = getRoadHeight(lz);
-      const lpx = lcx + lSide * (ROAD_HALF_W + 1.1);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 6.8, 8), lampPoleMat);
-      pole.position.set(lpx, ly + 3.4, lz); group.add(pole);
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.09, 0.09), lampPoleMat);
-      arm.position.set(lpx - lSide * 0.85, ly + 6.75, lz); group.add(arm);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.14, 0.28), lampPoleMat);
-      head.position.set(lpx - lSide * 1.65, ly + 6.72, lz); group.add(head);
-      const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.06, 0.20), lampBulbMat);
-      bulb.position.set(lpx - lSide * 1.65, ly + 6.64, lz); group.add(bulb);
-    }
-
-    // Sculpted plowed winter snowbanks along the highway shoulders + orange alpine snow poles
-    for (let i = 0; i < CHUNK_SEGS; i += 3) {
-      const z0 = zStart - i * dz, z1 = zStart - Math.min(CHUNK_SEGS, i + 3) * dz;
-      const zm = (z0 + z1) * 0.5;
-      const cx0 = getRoadCenterX(z0), cx1 = getRoadCenterX(z1);
-      const y0 = getRoadHeight(z0), y1 = getRoadHeight(z1);
-      const segLenB = Math.hypot(cx1 - cx0, z1 - z0);
-      const segAngB = Math.atan2(cx1 - cx0, z1 - z0);
-      for (let side of [-1, 1]) {
-        const bx = (cx0 + cx1) * 0.5 + side * (ROAD_HALF_W + 1.45);
-        const bank = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.52, segLenB + 0.35), snowBankMat);
-        bank.position.set(bx, (y0 + y1) * 0.5 + 0.14, zm);
-        bank.rotation.y = segAngB;
-        bank.rotation.z = side * 0.18;
-        group.add(bank);
-        if (i % 6 === 0) {
-          const mPole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 2.05, 6), orangeMarkerMat);
-          mPole.position.set(cx0 + side * (ROAD_HALF_W + 1.25), y0 + 1.0, z0);
-          group.add(mPole);
-        }
+      const lpx = lcx + lSide * (ROAD_HALF_W + 1.25);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.10, 7.2, 8), lampPoleMat);
+      pole.position.set(lpx, ly + 3.6, lz); group.add(pole);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.08, 0.08), lampPoleMat);
+      arm.position.set(lpx - lSide * 0.95, ly + 7.15, lz); group.add(arm);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.12, 0.26), lampPoleMat);
+      head.position.set(lpx - lSide * 1.85, ly + 7.12, lz); group.add(head);
+      const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.18), lampBulbMat);
+      bulb.position.set(lpx - lSide * 1.85, ly + 7.05, lz); group.add(bulb);
+      if (!window._lampGlowMat) {
+        const gc = document.createElement('canvas'); gc.width = 128; gc.height = 128;
+        const gctx = gc.getContext('2d');
+        const gr = gctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+        gr.addColorStop(0, 'rgba(255, 224, 165, 0.85)');
+        gr.addColorStop(0.35, 'rgba(255, 190, 115, 0.30)');
+        gr.addColorStop(1, 'rgba(255, 170, 90, 0.0)');
+        gctx.fillStyle = gr; gctx.fillRect(0, 0, 128, 128);
+        window._lampGlowMat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(gc), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.72 });
       }
+      const halo = new THREE.Sprite(window._lampGlowMat);
+      halo.scale.set(4.8, 4.8, 1);
+      halo.position.set(lpx - lSide * 1.85, ly + 6.95, lz);
+      group.add(halo);
     }
 
-    // Scenic Alpine Concrete Avalanche Snow-Shed Gallery (every 9th chunk — open-sided mountain gallery with warm overhead lights!)
-    const isSnowShed = (Math.abs(chunkIdx) > 1 && ((chunkIdx % 9 + 9) % 9 === 4));
-    if (isSnowShed) {
-      const shedSide = (chunkIdx % 2 === 0) ? 1 : -1;
-      for (let i = 0; i < CHUNK_SEGS; i += 3) {
-        const z0 = zStart - i * dz, z1 = zStart - Math.min(CHUNK_SEGS, i + 3) * dz;
-        const zm = (z0 + z1) * 0.5;
-        const cx0 = getRoadCenterX(z0), cx1 = getRoadCenterX(z1), cxm = (cx0 + cx1) * 0.5;
-        const y0 = getRoadHeight(z0), y1 = getRoadHeight(z1), ym = (y0 + y1) * 0.5;
-        const sLen = Math.hypot(cx1 - cx0, z1 - z0);
-        const sAng = Math.atan2(cx1 - cx0, z1 - z0);
-        // Sloped concrete avalanche roof + snow cap on top
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(ROAD_HALF_W * 2 + 3.2, 0.55, sLen + 0.25), concreteMat);
-        roof.position.set(cxm, ym + 5.75, zm); roof.rotation.y = sAng; roof.rotation.z = -shedSide * 0.06; group.add(roof);
-        const roofSnow = new THREE.Mesh(new THREE.BoxGeometry(ROAD_HALF_W * 2 + 3.3, 0.35, sLen + 0.25), snowCapMat);
-        roofSnow.position.set(cxm, ym + 6.18, zm); roofSnow.rotation.y = sAng; roofSnow.rotation.z = -shedSide * 0.06; group.add(roofSnow);
-        // Solid mountain-side concrete wall
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(0.65, 6.0, sLen + 0.2), concreteMat);
-        wall.position.set(cxm + shedSide * (ROAD_HALF_W + 1.35), ym + 2.9, zm); wall.rotation.y = sAng; group.add(wall);
-        // Open valley-side heavy concrete pillars (lets winter sunlight & snow stream in!)
-        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 5.9, 0.85), concreteMat);
-        pillar.position.set(cx0 - shedSide * (ROAD_HALF_W + 1.25), y0 + 2.9, z0); pillar.rotation.y = sAng; group.add(pillar);
-        // Warm overhead tunnel light strip
-        if (i % 6 === 0) {
-          const tLight = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 0.45), tunnelLightMat);
-          tLight.position.set(cxm, ym + 5.42, zm); tLight.rotation.y = sAng; group.add(tLight);
-        }
-      }
+    // Ultra-Fast InstancedMesh Alpine Spruce Forest (4 draw calls per chunk instead of 154 -> 100+ FPS looking forward!)
+    if (!window._sharedTreeGeos) {
+      const c1 = new THREE.ConeGeometry(2.3, 3.0, 7); c1.translate(0, 2.8, 0);
+      const c2 = new THREE.ConeGeometry(1.75, 2.6, 7); c2.translate(0, 4.7, 0);
+      const c3 = new THREE.ConeGeometry(1.1, 2.2, 7); c3.translate(0, 6.4, 0);
+      const s1 = new THREE.ConeGeometry(2.2, 1.5, 7); s1.translate(0, 3.55, 0);
+      const s2 = new THREE.ConeGeometry(1.65, 1.35, 7); s2.translate(0, 5.35, 0);
+      const s3 = new THREE.ConeGeometry(1.05, 1.15, 7); s3.translate(0, 6.95, 0);
+      const mergeGeos = (arr) => {
+        let totalV = 0, totalI = 0;
+        arr.forEach(g => { totalV += g.attributes.position.count; totalI += g.index ? g.index.count : g.attributes.position.count; });
+        const pos = new Float32Array(totalV * 3), norm = new Float32Array(totalV * 3), idx = [];
+        let vOff = 0;
+        arr.forEach(g => {
+          pos.set(g.attributes.position.array, vOff * 3);
+          norm.set(g.attributes.normal.array, vOff * 3);
+          if (g.index) { const ia = g.index.array; for (let j = 0; j < ia.length; j++) idx.push(ia[j] + vOff); }
+          else { for (let j = 0; j < g.attributes.position.count; j++) idx.push(j + vOff); }
+          vOff += g.attributes.position.count;
+        });
+        const out = new THREE.BufferGeometry();
+        out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+        out.setIndex(idx);
+        return out;
+      };
+      const tTrunk = new THREE.CylinderGeometry(0.18, 0.36, 2.6, 6); tTrunk.translate(0, 1.3, 0);
+      window._sharedTreeGeos = { trunk: tTrunk, foliage: mergeGeos([c1, c2, c3]), snow: mergeGeos([s1, s2, s3]) };
     }
-
-    // Overhead European Alpine Expressway Sign Gantry (every 6th chunk, outside snow-sheds)
-    if (!isSnowShed && Math.abs(chunkIdx) > 0 && ((chunkIdx % 6 + 6) % 6 === 2)) {
-      const gz = zStart - CHUNK_LEN * 0.35;
-      const gcx = getRoadCenterX(gz), gy = getRoadHeight(gz);
-      const gAng = Math.atan2(getRoadCenterX(gz - 4) - gcx, -4);
-      const gantry = new THREE.Group();
-      gantry.position.set(gcx, gy, gz); gantry.rotation.y = gAng;
-      for (let side of [-1, 1]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 7.2, 8), guardrailMat);
-        leg.position.set(side * (ROAD_HALF_W + 1.6), 3.6, 0); gantry.add(leg);
-      }
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(ROAD_HALF_W * 2 + 3.6, 0.38, 0.38), guardrailMat);
-      beam.position.set(0, 6.85, 0); gantry.add(beam);
-      const signBoard = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.95, 0.14), gantrySignMat);
-      signBoard.position.set(0, 6.55, 0.25); gantry.add(signBoard);
-      group.add(gantry);
-    }
-
-    // Scenic wooden Alpine fence along meadow sections
-    if (!isSnowShed && chunkHash(chunkIdx, 305) > 0.55) {
-      const fSide = chunkHash(chunkIdx, 306) > 0.5 ? 1 : -1;
-      for (let i = 0; i < CHUNK_SEGS; i += 6) {
-        const z0 = zStart - i * dz, z1 = zStart - Math.min(CHUNK_SEGS, i + 6) * dz;
-        const x0 = getRoadCenterX(z0) + fSide * (ROAD_HALF_W + 3.4);
-        const x1 = getRoadCenterX(z1) + fSide * (ROAD_HALF_W + 3.4);
-        const y0 = getTerrainHeight(x0, z0), y1 = getTerrainHeight(x1, z1);
-        const fLen = Math.hypot(x1 - x0, z1 - z0), fAng = Math.atan2(x1 - x0, z1 - z0);
-        const fPost = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.15, 0.14), fenceWoodMat);
-        fPost.position.set(x0, y0 + 0.55, z0); group.add(fPost);
-        for (let rh of [0.45, 0.88]) {
-          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.10, fLen), fenceWoodMat);
-          rail.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5 + rh, (z0 + z1) * 0.5);
-          rail.rotation.y = fAng; group.add(rail);
-        }
-      }
-    }
-
+    const TREE_N = 14;
+    const imTrunk = new THREE.InstancedMesh(window._sharedTreeGeos.trunk, trunkMat, TREE_N);
+    const imFol   = new THREE.InstancedMesh(window._sharedTreeGeos.foliage, pineDarkMat, TREE_N);
+    const imSnow  = new THREE.InstancedMesh(window._sharedTreeGeos.snow, snowCapMat, TREE_N);
+    const dummyT = new THREE.Object3D();
     const chunkColliders = [];
-    for (let k = 0; k < 16; k++) {
+    for (let k = 0; k < TREE_N; k++) {
       const side = k % 2 === 0 ? -1 : 1;
       const z = zStart - chunkHash(chunkIdx, 20 + k) * CHUNK_LEN;
-      const off = ROAD_HALF_W + 5.2 + chunkHash(chunkIdx, 40 + k) * 42;
+      const off = ROAD_HALF_W + 7.5 + Math.pow(chunkHash(chunkIdx, 40 + k), 0.85) * 48;
       const x = getRoadCenterX(z) + side * off, y = getTerrainHeight(x, z);
-      const scale = 0.85 + chunkHash(chunkIdx, 60 + k) * 0.95;
-      const tree = (chunkHash(chunkIdx, 70 + k) > 0.72) ? buildFrostedTreeMesh(scale) : buildPineTreeMesh(scale);
-      tree.position.set(x, y - 0.15, z); group.add(tree);
-      if (off < ROAD_HALF_W + 18) chunkColliders.push({ x, z, r: 0.75 * scale });
+      const scale = 1.0 + chunkHash(chunkIdx, 60 + k) * 1.15;
+      dummyT.position.set(x, y - 0.25, z);
+      dummyT.rotation.set(0, chunkHash(chunkIdx, 75 + k) * Math.PI * 2, 0);
+      dummyT.scale.set(scale, scale, scale);
+      dummyT.updateMatrix();
+      imTrunk.setMatrixAt(k, dummyT.matrix);
+      imFol.setMatrixAt(k, dummyT.matrix);
+      imSnow.setMatrixAt(k, dummyT.matrix);
+      if (off < ROAD_HALF_W + 18) chunkColliders.push({ x, z, r: 0.72 * scale });
     }
-    for (let b = 0; b < 3; b++) {
-      const side = chunkHash(chunkIdx, 80 + b) > 0.5 ? 1 : -1;
-      const z = zStart - chunkHash(chunkIdx, 90 + b) * CHUNK_LEN;
-      const off = ROAD_HALF_W + 4.4 + chunkHash(chunkIdx, 100 + b) * 18;
-      const x = getRoadCenterX(z) + side * off, y = getTerrainHeight(x, z);
-      const sx = 1.2 + chunkHash(chunkIdx, 110 + b) * 1.6, sy = 0.85 + chunkHash(chunkIdx, 120 + b), sz = 1.1 + chunkHash(chunkIdx, 130 + b) * 1.4;
-      const rock = buildBoulderMesh(sx, sy, sz); rock.position.set(x, y - 0.15, z); rock.rotation.y = chunkHash(chunkIdx, 140 + b) * Math.PI; group.add(rock);
-      chunkColliders.push({ x, z, r: Math.max(sx, sz) * 0.85 });
-    }
-    if (!isSnowShed && chunkHash(chunkIdx, 201) > 0.45) {
-      const side = chunkHash(chunkIdx, 202) > 0.5 ? 1 : -1;
-      const z = zStart - CHUNK_LEN * 0.5, x = getRoadCenterX(z) + side * (ROAD_HALF_W + 14.5), y = getTerrainHeight(x, z);
-      const cab = buildCabinMesh(); cab.position.set(x, y - 0.25, z); cab.rotation.y = side > 0 ? -Math.PI / 2 - 0.2 : Math.PI / 2 + 0.2; group.add(cab);
-      chunkColliders.push({ x, z, r: 4.4 });
-    }
-
+    imTrunk.instanceMatrix.needsUpdate = true;
+    imFol.instanceMatrix.needsUpdate = true;
+    imSnow.instanceMatrix.needsUpdate = true;
+    group.add(imTrunk, imFol, imSnow);
     scene.add(group);
     return { group, colliders: chunkColliders };
   }
@@ -1629,35 +1585,64 @@
   }
   const flakeTex = new THREE.CanvasTexture(flakeCanvas);
 
-  const snowCount = 900;
+  // Lush 2-Layer Soft Volumetric Winter Snowfall (Close crisp flakes + larger soft bokeh flakes!)
+  const snowCount = 1350;
   const snowGeo = new THREE.BufferGeometry();
   const snowPos = new Float32Array(snowCount * 3);
   const snowDriftVel = new Float32Array(snowCount * 3);
-  const SNOW_BOX = 56;
-  const SNOW_H = 22;
+  const SNOW_BOX = 62;
+  const SNOW_H = 24;
   for (let i = 0; i < snowCount; i++) {
     snowPos[i*3]     = (Math.random() - 0.5) * SNOW_BOX;
     snowPos[i*3 + 1] = Math.random() * SNOW_H;
     snowPos[i*3 + 2] = (Math.random() - 0.5) * SNOW_BOX;
-    snowDriftVel[i*3]     = (Math.random() - 0.5) * 1.1;
-    snowDriftVel[i*3 + 1] = -(1.4 + Math.random() * 1.4);
-    snowDriftVel[i*3 + 2] = (Math.random() - 0.5) * 1.1;
+    snowDriftVel[i*3]     = (Math.random() - 0.5) * 1.8;
+    snowDriftVel[i*3 + 1] = -(2.2 + Math.random() * 2.2);
+    snowDriftVel[i*3 + 2] = (Math.random() - 0.5) * 1.8;
   }
   snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
   const snowParticles = new THREE.Points(
     snowGeo,
     new THREE.PointsMaterial({
       map: flakeTex,
-      color: 0xf4f9ff,
-      size: 0.24,
+      color: 0xffffff,
+      size: 0.36,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.92,
       depthWrite: false,
       sizeAttenuation: true
     })
   );
   snowParticles.frustumCulled = false;
   scene.add(snowParticles);
+
+  const snowCount2 = 750;
+  const snowGeo2 = new THREE.BufferGeometry();
+  const snowPos2 = new Float32Array(snowCount2 * 3);
+  const snowDriftVel2 = new Float32Array(snowCount2 * 3);
+  for (let i = 0; i < snowCount2; i++) {
+    snowPos2[i*3]     = (Math.random() - 0.5) * SNOW_BOX * 1.3;
+    snowPos2[i*3 + 1] = Math.random() * SNOW_H;
+    snowPos2[i*3 + 2] = (Math.random() - 0.5) * SNOW_BOX * 1.3;
+    snowDriftVel2[i*3]     = (Math.random() - 0.5) * 1.4;
+    snowDriftVel2[i*3 + 1] = -(1.5 + Math.random() * 1.6);
+    snowDriftVel2[i*3 + 2] = (Math.random() - 0.5) * 1.4;
+  }
+  snowGeo2.setAttribute('position', new THREE.BufferAttribute(snowPos2, 3));
+  const snowParticles2 = new THREE.Points(
+    snowGeo2,
+    new THREE.PointsMaterial({
+      map: flakeTex,
+      color: 0xe6f2ff,
+      size: 0.58,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+      sizeAttenuation: true
+    })
+  );
+  snowParticles2.frustumCulled = false;
+  scene.add(snowParticles2);
 
   // Soft Volumetric Tire Smoke Cloud Sprite Texture (Fluffy organic smoke puffs, zero low-poly balls!)
   const smokeCanvas = document.createElement('canvas'); smokeCanvas.width = 128; smokeCanvas.height = 128;
@@ -1865,7 +1850,7 @@
     return ct;
   })();
 
-  const matWhitePaint = new THREE.MeshPhysicalMaterial({ color: 0xf4f7fb, metalness: 0.14, roughness: 0.13, clearcoat: 1.0, clearcoatRoughness: 0.04, envMap: carEnvMap, envMapIntensity: 1.15 });
+  const matWhitePaint = new THREE.MeshPhysicalMaterial({ color: 0xf4f7fb, metalness: 0.14, roughness: 0.13, clearcoat: 1.0, clearcoatRoughness: 0.04, envMap: carEnvMap, envMapIntensity: 1.15, side: THREE.DoubleSide });
   const matGlossBlack = new THREE.MeshPhysicalMaterial({ color: 0x06080c, metalness: 0.20, roughness: 0.06, clearcoat: 1.0, clearcoatRoughness: 0.03, envMap: carEnvMap, envMapIntensity: 1.45, side: THREE.DoubleSide });
   const matMatteBlack = new THREE.MeshStandardMaterial({ color: 0x0d1016, metalness: 0.10, roughness: 0.82 });
   const matHoneycomb  = new THREE.MeshStandardMaterial({ map: createHoneycombTexture(), color: 0x1a1e25, metalness: 0.25, roughness: 0.62 });
@@ -1873,8 +1858,8 @@
   const matMachinedAlloy = new THREE.MeshStandardMaterial({ color: 0xeaf0f6, metalness: 0.94, roughness: 0.12, envMap: carEnvMap, envMapIntensity: 1.45 });
   const matGunmetalAlloy = new THREE.MeshStandardMaterial({ color: 0x262c36, metalness: 0.84, roughness: 0.24, envMap: carEnvMap, envMapIntensity: 1.25 });
   const matTire       = new THREE.MeshStandardMaterial({ color: 0x0b0d11, metalness: 0.04, roughness: 0.88 });
-  const matDarkGlass  = new THREE.MeshPhysicalMaterial({ color: 0x060a10, metalness: 0.22, roughness: 0.04, clearcoat: 1.0, envMap: carEnvMap, envMapIntensity: 1.5, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false });
-  const matFrontGlass = new THREE.MeshPhysicalMaterial({ map: frostGlassTex, color: 0x101822, metalness: 0.16, roughness: 0.04, clearcoat: 1.0, envMap: carEnvMap, envMapIntensity: 1.1, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+  const matDarkGlass  = new THREE.MeshPhysicalMaterial({ color: 0x060a10, metalness: 0.24, roughness: 0.04, clearcoat: 1.0, envMap: carEnvMap, envMapIntensity: 1.55, transparent: true, opacity: 0.90, side: THREE.FrontSide });
+  const matFrontGlass = new THREE.MeshPhysicalMaterial({ color: 0x0e1622, metalness: 0.20, roughness: 0.03, clearcoat: 1.0, envMap: carEnvMap, envMapIntensity: 1.35, transparent: true, opacity: 0.62, side: THREE.FrontSide });
   const matHeadlightGlass = new THREE.MeshPhysicalMaterial({ color: 0xe6f2ff, metalness: 0.12, roughness: 0.04, clearcoat: 1.0, envMap: carEnvMap, envMapIntensity: 1.35, transparent: true, opacity: 0.34 });
   const matDRL        = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xe0f6ff, emissiveIntensity: 2.4, roughness: 0.08 });
   const matXenon      = new THREE.MeshStandardMaterial({ color: 0xf0f9ff, emissive: 0xd6f0ff, emissiveIntensity: 1.4, roughness: 0.06 });
@@ -2301,8 +2286,9 @@
     stalk.position.set(-side * 0.04, -0.022, 0.01); stalk.rotation.z = side * 0.35; mirror.add(stalk);
     const cap = new THREE.Mesh(new THREE.SphereGeometry(0.088, 16, 12), matGlossBlack);
     cap.scale.set(1.22, 0.60, 0.76); cap.position.set(side * 0.045, 0.01, -0.01); mirror.add(cap);
-    const mGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.145, 0.076), matChrome);
-    mGlass.position.set(side * 0.045, 0.008, -0.070); mGlass.rotation.y = Math.PI + side * 0.12; mirror.add(mGlass);
+    const mGlass = new THREE.Mesh(new THREE.CircleGeometry(0.056, 18), new THREE.MeshPhysicalMaterial({ color: 0x1a2634, metalness: 0.92, roughness: 0.04, envMap: carEnvMap, envMapIntensity: 1.4 }));
+    mGlass.scale.set(1.32, 0.66, 1);
+    mGlass.position.set(side * 0.045, 0.008, -0.058); mGlass.rotation.y = Math.PI + side * 0.12; mirror.add(mGlass);
 
     [0.14, -0.78].forEach((hz) => {
       const vH = 0.84, hy = bottomEdgeYAtZ(hz) + vH * (beltlineYAtZ(hz) - bottomEdgeYAtZ(hz));
@@ -2420,13 +2406,10 @@
   const firewall = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.64, 0.06), dashDarkMat);
   firewall.position.set(0, 0.56, -0.92); cabinBody.add(firewall);
 
-  // Inner dark headliner tucked cleanly under the W204 black roof
-  const headliner = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.025, 1.02), headlinerMat);
-  headliner.position.set(0, 1.37, 0.32); cabinBody.add(headliner);
-  for (let sx of [-0.30, 0.30]) {
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.10, 0.02), headlinerMat);
-    visor.position.set(sx, 1.32, -0.22); visor.rotation.x = 0.55; cabinBody.add(visor);
-  }
+  // Sleek dark charcoal interior headliner tucked tightly under W204 roof (zero floating white visors!)
+  const darkHeadlinerMat = new THREE.MeshStandardMaterial({ color: 0x1b1f27, roughness: 0.92 });
+  const headliner = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.022, 1.24), darkHeadlinerMat);
+  headliner.position.set(0, 1.375, 0.26); cabinBody.add(headliner);
 
   // Rear Interior Bench, Parcel Shelf & Inner Door Cards (strictly within x = +/- 0.72 so ZERO exterior clipping!)
   const parcelShelf = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.06, 0.44), dashDarkMat);
@@ -2441,62 +2424,92 @@
     const rHead = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.09), seatMat);
     rHead.position.set(rx, 1.02, 1.09); cabinBody.add(rHead);
   }
+  // Refined W204 AMG Door Panels (brushed aluminum trim, subtle ambient light strip, leather armrests, chrome handles — zero cranks!)
+  const ambientLedMat = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.9, roughness: 0.2 });
+  const pianoTrimMat = new THREE.MeshPhysicalMaterial({ color: 0x0b0e14, metalness: 0.18, roughness: 0.08, clearcoat: 1.0, envMap: carEnvMap, envMapIntensity: 1.1 });
+  const leatherDashMat = new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.68, metalness: 0.08 });
+  const alumTrimMat = new THREE.MeshStandardMaterial({ map: brushedMetalTex, color: 0xdbe3ec, roughness: 0.26, metalness: 0.86, envMap: carEnvMap, envMapIntensity: 1.1 });
+
   for (let side of [-1, 1]) {
+    // Full-length sealed inner door panel & sill reaching right into the W204 fender/door seam (ZERO road gap!)
+    const sideSeal = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.62, 2.02), leatherDashMat);
+    sideSeal.position.set(side * 0.74, 0.55, 0.12); cabinBody.add(sideSeal);
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.058, 1.96), leatherDashMat);
+    sill.position.set(side * 0.73, 0.86, 0.14); cabinBody.add(sill);
     for (let zc of [-0.22, 0.66]) {
-      const card = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.56, 0.86), dashMat);
-      card.position.set(side * 0.71, 0.56, zc); cabinBody.add(card);
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.055, 0.88), dashDarkMat);
-      sill.position.set(side * 0.70, 0.84, zc); cabinBody.add(sill);
-      const pull = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.048, 0.28), dashDarkMat);
-      pull.position.set(side * 0.66, 0.57, zc + 0.03); cabinBody.add(pull);
-      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.025, 0.08), chromeMat);
-      latch.position.set(side * 0.675, 0.72, zc - 0.18); cabinBody.add(latch);
-      const crank = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.075, 0.018), chromeMat);
-      crank.position.set(side * 0.655, 0.57, zc - 0.24); crank.rotation.x = 0.4; cabinBody.add(crank);
+      const trimBar = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.028, 0.76), alumTrimMat);
+      trimBar.position.set(side * 0.665, 0.74, zc); cabinBody.add(trimBar);
+      const armrest = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.042, 0.42), leatherDashMat);
+      armrest.position.set(side * 0.65, 0.57, zc + 0.04); cabinBody.add(armrest);
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.020, 0.080), chromeMat);
+      latch.position.set(side * 0.660, 0.74, zc - 0.22); cabinBody.add(latch);
     }
   }
 
-  // Rear-View Mirror & Animated Wipers
-  const mirrorArm = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.11, 8), rubberMat);
-  mirrorArm.position.set(0, 1.32, -0.34); mirrorArm.rotation.x = 0.28; cabinBody.add(mirrorArm);
-  const mirrorCase = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.082, 0.028), rubberMat);
-  mirrorCase.position.set(0, 1.26, -0.31); cabinBody.add(mirrorCase);
-  const mirrorSurface = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.068), new THREE.MeshStandardMaterial({ color: 0xaac4db, roughness: 0.06, metalness: 0.9 }));
-  mirrorSurface.position.set(0, 1.26, -0.295); cabinBody.add(mirrorSurface);
+  // Sealed dark cowl deck under the windshield base (closes gap between dash & exterior W204 hood!)
+  const cowlDeck = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.055, 0.28), leatherDashMat);
+  cowlDeck.position.set(0, 0.875, -0.92); cabinBody.add(cowlDeck);
+
+  // Sleek Dark Auto-Dimming Rear-View Mirror mounted cleanly under the dark headliner (ZERO floating white pillars/bars!)
+  const mirrorArm = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.008, 0.065, 10), matMatteBlack);
+  mirrorArm.position.set(0, 1.345, -0.33); mirrorArm.rotation.x = 0.25; cabinBody.add(mirrorArm);
+  const mirrorGrp = new THREE.Group(); mirrorGrp.position.set(0, 1.31, -0.31); cabinBody.add(mirrorGrp);
+  const mirrorHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.165, 14), pianoTrimMat);
+  mirrorHousing.rotation.z = Math.PI / 2; mirrorHousing.scale.set(1.0, 1.0, 0.38); mirrorGrp.add(mirrorHousing);
+  const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.155, 0.042), new THREE.MeshStandardMaterial({ color: 0x101824, roughness: 0.05, metalness: 0.90, envMap: carEnvMap, envMapIntensity: 1.1 }));
+  mirrorGlass.position.set(0, 0, 0.011); mirrorGrp.add(mirrorGlass);
 
   const wiperLeftPivot = new THREE.Group();
-  wiperLeftPivot.position.set(-0.32, 0.90, -0.82); wiperLeftPivot.rotation.x = 0.48; cabinBody.add(wiperLeftPivot);
-  const wArmL = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.016, 0.014), rubberMat); wArmL.position.set(0.20, 0.02, 0); wiperLeftPivot.add(wArmL);
+  wiperLeftPivot.position.set(-0.34, 0.855, -0.89); wiperLeftPivot.rotation.x = 0.48; cabinBody.add(wiperLeftPivot);
+  const wArmL = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.011, 0.010), rubberMat); wArmL.position.set(0.18, 0.008, 0); wiperLeftPivot.add(wArmL);
   const wiperRightPivot = new THREE.Group();
-  wiperRightPivot.position.set(0.14, 0.90, -0.82); wiperRightPivot.rotation.x = 0.48; cabinBody.add(wiperRightPivot);
-  const wArmR = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.016, 0.014), rubberMat); wArmR.position.set(0.20, 0.02, 0); wiperRightPivot.add(wArmR);
+  wiperRightPivot.position.set(0.14, 0.855, -0.89); wiperRightPivot.rotation.x = 0.48; cabinBody.add(wiperRightPivot);
+  const wArmR = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.011, 0.010), rubberMat); wArmR.position.set(0.18, 0.008, 0); wiperRightPivot.add(wArmR);
 
-  // Dashboard, Radio & Live Unobstructed 3-Dial Instrument Cluster (fitted cleanly inside x = +/- 0.70!)
-  const dashUpper = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.08, 0.34), dashMat);
-  dashUpper.position.set(0, 0.87, -0.74); cabinBody.add(dashUpper);
-  const dashFront = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.26, 0.22), dashMat);
-  dashFront.position.set(0, 0.70, -0.71); cabinBody.add(dashFront);
-  const gloveDoor = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.15, 0.022), dashDarkMat);
-  gloveDoor.position.set(0.36, 0.69, -0.595); cabinBody.add(gloveDoor);
-  const centerConsole = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.22), dashDarkMat);
-  centerConsole.position.set(0, 0.50, -0.68); centerConsole.rotation.x = -0.18; cabinBody.add(centerConsole);
-  const radioFace = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.068, 0.020), new THREE.MeshStandardMaterial({ color: 0x0d1016, roughness: 0.45 }));
-  radioFace.position.set(0, 0.58, -0.562); cabinBody.add(radioFace);
+  // Cleanly Recessed Mercedes-Benz W204 Dashboard (tucked neatly forward at z = -0.78..-0.65, width = 1.28 -> ZERO clipping into cabin!)
+  const dashUpper = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.062, 0.30), leatherDashMat);
+  dashUpper.position.set(0, 0.86, -0.78); dashUpper.rotation.x = 0.04; cabinBody.add(dashUpper);
+  const dashFront = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.24, 0.18), leatherDashMat);
+  dashFront.position.set(0, 0.71, -0.76); cabinBody.add(dashFront);
+  const dashAlumBar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.034, 0.016), alumTrimMat);
+  dashAlumBar.position.set(0.28, 0.775, -0.666); cabinBody.add(dashAlumBar);
+  const gloveDoor = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.135, 0.016), leatherDashMat);
+  gloveDoor.position.set(0.35, 0.675, -0.668); cabinBody.add(gloveDoor);
+  const gloveHandle = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.012, 0.010), chromeMat);
+  gloveHandle.position.set(0.22, 0.722, -0.658); cabinBody.add(gloveHandle);
 
+  // Flush Recessed Center Console & COMAND Display (cleanly integrated into dash & floor tunnel!)
+  const centerConsole = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.14), pianoTrimMat);
+  centerConsole.position.set(0, 0.56, -0.70); centerConsole.rotation.x = -0.14; cabinBody.add(centerConsole);
+  const screenCanvas = document.createElement('canvas'); screenCanvas.width = 256; screenCanvas.height = 128;
+  {
+    const sctx = screenCanvas.getContext('2d');
+    const gr = sctx.createLinearGradient(0, 0, 256, 128);
+    gr.addColorStop(0, '#0c1829'); gr.addColorStop(1, '#152a45');
+    sctx.fillStyle = gr; sctx.fillRect(0, 0, 256, 128);
+    sctx.strokeStyle = '#38bdf8'; sctx.lineWidth = 3; sctx.beginPath();
+    sctx.moveTo(40, 118); sctx.quadraticCurveTo(110, 68, 138, 42); sctx.quadraticCurveTo(160, 22, 205, 14); sctx.stroke();
+    sctx.fillStyle = '#ffffff'; sctx.font = 'bold 16px sans-serif'; sctx.fillText('MERCEDES-BENZ', 16, 26);
+    sctx.fillStyle = '#7dd3fc'; sctx.font = '600 13px sans-serif'; sctx.fillText('ALPINE PASS', 16, 46);
+  }
+  const comandBezel = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.105, 0.016), pianoTrimMat);
+  comandBezel.position.set(0, 0.765, -0.662); comandBezel.rotation.x = -0.06; cabinBody.add(comandBezel);
+  const comandScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.182, 0.088), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(screenCanvas) }));
+  comandScreen.position.set(0, 0.765, -0.653); comandScreen.rotation.x = -0.06; cabinBody.add(comandScreen);
+  const comandKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.016, 18), chromeMat);
+  comandKnob.position.set(0, 0.455, -0.32); cabinBody.add(comandKnob);
+
+  // Clean Flush Instrument Cluster (ZERO protruding 3D rings!)
   const clusterCanvas = document.createElement('canvas'); clusterCanvas.width = 512; clusterCanvas.height = 220;
   const cctx = clusterCanvas.getContext('2d');
   const clusterTex = new THREE.CanvasTexture(clusterCanvas);
-  const clusterMat = new THREE.MeshStandardMaterial({ map: clusterTex, emissive: 0xffd28a, emissiveMap: clusterTex, emissiveIntensity: 0.18, roughness: 0.38 });
-  const hoodTop = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.032, 0.14), dashDarkMat);
-  hoodTop.position.set(-0.35, 0.895, -0.58); cabinBody.add(hoodTop);
-  for (let side of [-1, 1]) {
-    const hs = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.22, 0.12), dashDarkMat);
-    hs.position.set(-0.35 + side * 0.255, 0.78, -0.58); cabinBody.add(hs);
-  }
-  const binnacleBack = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.22, 0.05), dashDarkMat);
-  binnacleBack.position.set(-0.35, 0.78, -0.59); cabinBody.add(binnacleBack);
-  const clusterPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.20), clusterMat);
-  clusterPlane.position.set(-0.35, 0.78, -0.545); clusterPlane.rotation.x = -0.10; cabinBody.add(clusterPlane);
+  const clusterMat = new THREE.MeshStandardMaterial({ map: clusterTex, emissive: 0xe8f4ff, emissiveMap: clusterTex, emissiveIntensity: 0.34, roughness: 0.30 });
+  const hoodTop = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.024, 0.12), leatherDashMat);
+  hoodTop.position.set(-0.35, 0.892, -0.665); cabinBody.add(hoodTop);
+  const binnacleBack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.19, 0.04), pianoTrimMat);
+  binnacleBack.position.set(-0.35, 0.785, -0.675); cabinBody.add(binnacleBack);
+  const clusterPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.18), clusterMat);
+  clusterPlane.position.set(-0.35, 0.785, -0.650); clusterPlane.rotation.x = -0.08; cabinBody.add(clusterPlane);
 
   function drawInstrumentCluster(speedKmh, rpm, handbrake, lightsOn, absAct, espAct, odometerKm, nightFactor) {
     const ctx = cctx;
@@ -2580,20 +2593,21 @@
     stalk.rotation.z = side * 1.32; stalk.position.set(-0.35 + side * 0.075, 0.755, -0.42); cabinBody.add(stalk);
   }
   const steeringWheelPivot = new THREE.Group();
-  steeringWheelPivot.position.set(-0.35, 0.77, -0.35); steeringWheelPivot.rotation.x = -0.32; cabinBody.add(steeringWheelPivot);
-  steeringWheelPivot.add(new THREE.Mesh(new THREE.TorusGeometry(0.180, 0.018, 16, 48), rubberMat));
-  const topMarker = new THREE.Mesh(new THREE.TorusGeometry(0.0195, 0.004, 8, 16), chromeMat);
-  topMarker.position.set(0, 0.180, 0); topMarker.rotation.y = Math.PI / 2; steeringWheelPivot.add(topMarker);
-  const hornPad = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.050, 0.032, 22), rubberMat);
-  hornPad.rotation.x = Math.PI / 2; hornPad.position.z = 0.008; steeringWheelPivot.add(hornPad);
-  const swStar = createMercedesStar(0.022, 0.004, matChrome);
-  swStar.position.z = 0.026; steeringWheelPivot.add(swStar);
-  const spokeL = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.025, 0.009), metalSpokeMat);
-  spokeL.position.set(-0.098, -0.010, -0.004); spokeL.rotation.z = 0.12; steeringWheelPivot.add(spokeL);
-  const spokeR = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.025, 0.009), metalSpokeMat);
-  spokeR.position.set(0.098, -0.010, -0.004); spokeR.rotation.z = -0.12; steeringWheelPivot.add(spokeR);
-  const spokeB = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.148, 0.009), metalSpokeMat);
-  spokeB.position.set(0, -0.098, -0.004); steeringWheelPivot.add(spokeB);
+  steeringWheelPivot.position.set(-0.35, 0.77, -0.37); steeringWheelPivot.rotation.x = -0.32; cabinBody.add(steeringWheelPivot);
+  const swLeatherMat = new THREE.MeshStandardMaterial({ color: 0x14171e, roughness: 0.52, metalness: 0.08 });
+  steeringWheelPivot.add(new THREE.Mesh(new THREE.TorusGeometry(0.172, 0.017, 20, 64), swLeatherMat));
+  const hornPad = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.054, 0.026, 28), swLeatherMat);
+  hornPad.rotation.x = Math.PI / 2; hornPad.position.z = 0.006; steeringWheelPivot.add(hornPad);
+  const hornRing = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.0028, 8, 32), chromeMat);
+  hornRing.position.z = 0.019; steeringWheelPivot.add(hornRing);
+  const swStar = createMercedesStar(0.021, 0.0038, matChrome);
+  swStar.position.z = 0.021; steeringWheelPivot.add(swStar);
+  [-1, 1].forEach((side) => {
+    const sp = new THREE.Mesh(new THREE.BoxGeometry(0.118, 0.024, 0.011), alumTrimMat);
+    sp.position.set(side * 0.105, -0.006, -0.003); sp.rotation.z = -side * 0.08; steeringWheelPivot.add(sp);
+    const spBot = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.122, 0.010), alumTrimMat);
+    spBot.position.set(side * 0.018, -0.105, -0.003); spBot.rotation.z = side * 0.09; steeringWheelPivot.add(spBot);
+  });
 
   const airbagMesh = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.88 }));
   airbagMesh.position.set(-0.35, 0.80, -0.25); airbagMesh.scale.set(0.01, 0.01, 0.01); airbagMesh.visible = false; cabinBody.add(airbagMesh);
@@ -2666,11 +2680,11 @@
   const HALF_TRACK = 0.79;  // m (W204 exact wheel track)
   const CG_HEIGHT = 0.54;   // m
   const WHEEL_RADIUS = 0.332;// m (W204 exact tire radius)
-  const WHEEL_INERTIA = 1.4;// kg*m^2 per wheel
+  const WHEEL_INERTIA = 1.18;// kg*m^2 per wheel (responsive realistic RWD wheelspin)
   const GRAVITY = 9.81;
 
   const GEARS = [
-    { label: 'R', ratio: -3.20, maxSpd: 62,  upSpd: 999, downSpd: 0,   posX: -0.22, posZ: -0.24 },
+    { label: 'R', ratio: -3.45, maxSpd: 58,  upSpd: 999, downSpd: 0,   posX: -0.22, posZ: -0.24 },
     { label: 'N', ratio:  0.00, maxSpd: 0,   upSpd: 999, downSpd: 0,   posX:  0.00, posZ:  0.00 },
     { label: '1', ratio:  3.45, maxSpd: 64,  upSpd: 54,  downSpd: 0,   posX: -0.18, posZ:  0.22 },
     { label: '2', ratio:  2.18, maxSpd: 108, upSpd: 96,  downSpd: 36,  posX: -0.18, posZ: -0.22 },
@@ -3115,6 +3129,19 @@
     if (state.shiftCooldown > 0) state.shiftCooldown = Math.max(0, state.shiftCooldown - frameDt);
 
     updateRoadChunks(state.z);
+    {
+      const baseEven = Math.round(state.z / (CHUNK_LEN * 2)) * 2;
+      const duskBoost = (state.timeOfDay < 7.5 || state.timeOfDay > 15.5) ? 2.8 : 0.75;
+      for (let li = 0; li < 2; li++) {
+        const cIdx = baseEven - li * 2;
+        const lSide = (Math.floor(cIdx / 2) % 2 === 0) ? 1 : -1;
+        const lz = cIdx * CHUNK_LEN - CHUNK_LEN * 0.5;
+        const lcx = getRoadCenterX(lz), ly = getRoadHeight(lz);
+        const lpx = lcx + lSide * (ROAD_HALF_W + 1.25) - lSide * 1.85;
+        streetLampLights[li].position.set(lpx, ly + 6.6, lz);
+        streetLampLights[li].intensity = duskBoost;
+      }
+    }
 
     // Raw Inputs
     const gasIn = (keys['KeyW'] || keys['ArrowUp'] || touchHold.gas) ? 1 : 0;
@@ -3150,45 +3177,46 @@
     let vLat = state.vel.dot(vRight3);
     const spdKmhSigned = vFwd * 3.6;
 
-    // 100% Manual, Full-Authority RWD Drift Steering (Zero artificial auto-straightening!)
+    // Autobahn-Calm High-Speed Steering + Wide 48-deg Low/Mid-Speed Drift Steering (100% manual, zero twitch!)
     const targetSteer = leftIn - rightIn;
     const absSpd0 = state.vel.length();
     const rdNow0 = getRoadFactor(state.x, state.z);
-    const muNow0 = 0.58 + 0.66 * rdNow0;
     const betaNow0 = Math.atan2(vLat, Math.max(2.5, Math.abs(vFwd)));
-    const dlMaxPhys = Math.min(0.80,
-      (WHEELBASE * muNow0 * GRAVITY) / (vFwd * vFwd + 3.8) +
-      0.065 / (1 + (vFwd * vFwd) / 180) +
-      1.65 * Math.abs(betaNow0)
-    );
+    const gripCap = 0.84 / (1 + absSpd0 * 0.095);
+    const driftExtra = Math.min(0.46, Math.max(0, Math.abs(betaNow0) - 0.12) * 1.45) * Math.max(0, 1 - Math.max(0, absSpd0 - 30) / 24);
+    const dlMaxPhys = Math.min(0.84, gripCap + driftExtra);
     const steerHold = (targetSteer !== 0);
     if (steerHold) {
       const isCounter = (targetSteer * state.angVel.y < -0.08) || (targetSteer * betaNow0 < -0.10);
-      const driftSpeedBoost = 1 + 1.8 * Math.abs(betaNow0);
-      const steerRate = isCounter
-        ? (8.5 * driftSpeedBoost)
-        : (5.4 * driftSpeedBoost / (1 + absSpd0 * 0.018));
+      const hiSpdCalm = 1 / (1 + absSpd0 * 0.036);
+      const steerRate = isCounter ? (7.8 * (1 + Math.abs(betaNow0))) : (4.8 * hiSpdCalm);
       state.steerAngle += Math.max(-steerRate * frameDt, Math.min(steerRate * frameDt, targetSteer - state.steerAngle));
     } else {
-      // Hands off: returns gently toward 0 without hijacking your drift angle!
-      const retRate = (3.4 + absSpd0 * 0.035) * frameDt;
+      const retRate = (4.0 + absSpd0 * 0.045) * frameDt;
       state.steerAngle += Math.max(-retRate, Math.min(retRate, 0 - state.steerAngle));
     }
 
-    // Automatic Transmission with progressive throttle curve & 0.40s reverse hold delay
-    let effectiveGas = Math.pow(Math.max(0, state.gasAnim), 1.32);
+    // Rebuilt Real-World Transmission & Effortless Reverse Gear (R):
+    // - Holding S when stopped (< 0.45 m/s) engages R cleanly in 0.18s and drives backward smoothly up to 55 km/h!
+    // - Pressing W in R smoothly brakes to a halt, then cleanly shifts back to 1st gear!
+    let effectiveGas = Math.pow(Math.max(0, state.gasAnim), 1.25);
     let effectiveBrake = state.brakeAnim;
-    state.revHoldTimer = (brakeIn > 0 && gasIn === 0 && Math.abs(vFwd) < 0.45) ? (state.revHoldTimer + frameDt) : 0;
+    const inReverse = (state.gearIdx === 0);
+    state.revHoldTimer = (brakeIn > 0 && gasIn === 0 && vFwd < 0.45) ? (state.revHoldTimer + frameDt) : 0;
     if (state.autoGear && state.engineRunning && !state.stalled) {
-      if (state.gearIdx === 0) {
-        if (brakeIn > 0 && gasIn === 0) { effectiveGas = Math.pow(state.brakeAnim, 1.32); effectiveBrake = 0; }
-        else if (gasIn > 0) {
-          if (vFwd < -0.5) { effectiveGas = 0; effectiveBrake = state.gasAnim; }
+      if (inReverse) {
+        if (brakeIn > 0 && gasIn === 0) {
+          effectiveGas = Math.pow(Math.max(0, state.brakeAnim), 1.22);
+          effectiveBrake = 0;
+        } else if (gasIn > 0) {
+          if (vFwd < -0.45) { effectiveGas = 0; effectiveBrake = state.gasAnim; }
           else if (state.shiftCooldown <= 0) performShift(2, true);
+        } else {
+          effectiveGas = 0; effectiveBrake = 0;
         }
       } else {
         if (gasIn > 0 && state.gearIdx === 1 && state.shiftCooldown <= 0) performShift(2, true);
-        if (state.revHoldTimer > 0.40 && state.shiftCooldown <= 0) performShift(0, true);
+        if (state.revHoldTimer > 0.18 && state.shiftCooldown <= 0) performShift(0, true);
         if (state.gearIdx >= 2 && state.shiftCooldown <= 0) {
           const curG = GEARS[state.gearIdx];
           if (state.gearIdx < 6 && spdKmhSigned >= curG.upSpd && gasIn > 0) performShift(state.gearIdx + 1, true);
@@ -3234,8 +3262,8 @@
       ? Math.min(340, 188000 / engOmega) * Math.min(1.0, 0.80 + (state.rpm - 900) / 2900) * hiSpdLoadTrim * revCut
       : 0;
 
-    // Full-Authority Drift Lock (up to 46 deg so you can hold deep manual angles at will!)
-    const targetMaxSteer = Math.min(0.80, Math.max(dlMaxPhys, state.handbrake ? 0.70 / (1 + absSpd0 * 0.014) : 0));
+    // Wide 48-deg Steering Lock (0.84 rad) for parking, reverse maneuvers, donuts & deep sideways drifts!
+    const targetMaxSteer = Math.min(0.84, Math.max(dlMaxPhys, state.handbrake ? 0.74 / (1 + absSpd0 * 0.012) : 0));
     state.smoothMaxSteer += (targetMaxSteer - state.smoothMaxSteer) * Math.min(1, frameDt * 11.0);
     let steerRad = Math.max(-state.smoothMaxSteer, Math.min(state.smoothMaxSteer, (state.steerW / MAX_WHEEL_RAD) * state.smoothMaxSteer));
 
@@ -3401,62 +3429,74 @@
           let brakeCmd = burnoutHold ? (w.isFront ? 1.0 : 0.0) : (effectiveBrake * (w.isFront ? 1.0 : 0.58) + espBrake[i]);
           const hbCmd = (!w.isFront && state.handbrake) ? 1.0 : 0;
 
-          const vRef = Math.max(Math.abs(vLong), 2.0);
+          // Rebuilt Pacejka Magic Formula Tire & Real Wheelspin Dynamics (forward, reverse & burnout!)
+          const vRef = Math.max(Math.abs(vLong), 1.6);
           const curSlipK = (w.omega * WHEEL_RADIUS - vLong) / vRef;
-          if (state.absEnabled && effectiveBrake > 0.15 && !hbCmd && Math.abs(vLong) > 3.5 && curSlipK < -0.14) {
+          if (state.absEnabled && effectiveBrake > 0.15 && !hbCmd && Math.abs(vLong) > 3.5 && (curSlipK * Math.sign(vLong || 1)) < -0.15) {
             state.absActive = true;
             w.absPulse = (Math.sin(now * 0.09 + i) > 0) ? 1 : 0;
             brakeCmd *= w.absPulse ? 0.22 : 0.78;
           } else {
             w.absPulse = 0;
           }
-          const brakeMaxT = brakeCmd * (w.isFront ? 4200 : 2400) + hbCmd * 6800;
+          const brakeMaxT = brakeCmd * (w.isFront ? 4400 : 2500) + hbCmd * 7000;
 
           const freeOmega = vLong / WHEEL_RADIUS;
           if (hbCmd > 0.5) {
-            w.omega *= Math.max(0, 1 - 60 * dt);
+            w.omega *= Math.max(0, 1 - 65 * dt);
           } else {
-            const tf = fMax * Math.tanh(curSlipK * 9.0);
-            let netT = driveT - tf * WHEEL_RADIUS;
+            // Pacejka longitudinal tire reaction torque on the wheel hub:
+            // When driveT exceeds fMax * R (e.g. hard 1st/2nd throttle, snow, or line-lock burnout),
+            // netT > 0 genuinely spins up w.omega -> authentic progressive wheelspin (БУКС)!
+            const pacejkaLong = (s) => {
+              const B = 10.5, C = 1.55, E = -0.35;
+              const bx = B * s;
+              return Math.sin(C * Math.atan(bx - E * (bx - Math.atan(bx))));
+            };
+            const tireFxEst = fMax * pacejkaLong(curSlipK);
+            let netT = driveT - tireFxEst * WHEEL_RADIUS;
             if (brakeMaxT > 0) {
               const stopT = (w.omega * WHEEL_INERTIA) / dt;
               if (Math.abs(stopT) <= brakeMaxT && Math.abs(driveT) < brakeMaxT) { w.omega = 0; netT = 0; }
               else netT -= Math.sign(w.omega || vLong || 1) * brakeMaxT;
             }
-            const impDamp = 1.0 / (1.0 + (fMax * WHEEL_RADIUS * WHEEL_RADIUS / (WHEEL_INERTIA * vRef)) * dt * 0.35);
+            // Subtle viscous hub damping (does NOT suppress real wheelspin when driveT > tire grip!)
+            const hubDamp = (Math.abs(driveT) > 40) ? 0.08 : 0.28;
+            const impDamp = 1.0 / (1.0 + (fMax * WHEEL_RADIUS * WHEEL_RADIUS / (WHEEL_INERTIA * vRef)) * dt * hubDamp);
             w.omega = (w.omega + (netT / WHEEL_INERTIA) * dt) * impDamp + freeOmega * (1 - impDamp);
           }
-          w.omega = Math.max(-245, Math.min(245, w.omega));
+          // Cap reverse wheel speed realistically (~62 km/h) and forward wheel speed (~275 km/h)
+          w.omega = Math.max(-56, Math.min(245, w.omega));
           w.rot -= w.omega * dt;
 
-          const slipK = Math.max(-1.8, Math.min(2.8, (w.omega * WHEEL_RADIUS - vLong) / vRef));
+          const slipK = Math.max(-2.2, Math.min(3.5, (w.omega * WHEEL_RADIUS - vLong) / vRef));
           w.slipRatio = slipK;
-          const alpha = Math.atan2(vSide, Math.max(Math.abs(vLong), 1.6)) * Math.min(1, absV / 0.8);
+          // Signed slip angle works identically in forward AND reverse driving!
+          const alpha = Math.atan2(vSide, Math.max(Math.abs(vLong), 1.4)) * Math.min(1, absV / 0.65);
           w.slipAngle = alpha;
 
           let fxW = 0, fyW = 0;
-          if (hbCmd > 0.5 && absV > 1.2) {
-            // Progressive locked rear tire slide: breaks rear loose cleanly while retaining enough kinetic lateral resistance (~0.20)
-            // so the drift initiates smoothly instead of snapping straight into an uncontrollable 180 spin!
+          if (hbCmd > 0.5 && absV > 1.0) {
             const vm = Math.hypot(vLong, vSide);
-            const turning = Math.abs(state.steerAngle) > 0.06 || Math.abs(vLat) > 0.6;
-            fxW = -(vLong / Math.max(vm, 0.1)) * fMax * (turning ? 0.44 : 0.86);
-            fyW = -(vSide / Math.max(vm, 0.1)) * (fMax * 0.20);
+            const turning = Math.abs(state.steerAngle) > 0.06 || Math.abs(vLat) > 0.5;
+            fxW = -(vLong / Math.max(vm, 0.1)) * fMax * (turning ? 0.42 : 0.86);
+            fyW = -(vSide / Math.max(vm, 0.1)) * (fMax * 0.16);
           } else {
-            fxW = fMax * Math.sin(1.38 * Math.atan(11.5 * slipK));
+            const bxLong = 10.5 * slipK;
+            fxW = fMax * Math.sin(1.55 * Math.atan(bxLong + 0.35 * (bxLong - Math.atan(bxLong))));
             if (brakeMaxT > 0 && Math.abs(vLong) < 1.5 && Math.abs(driveT) < brakeMaxT) {
-              fxW = Math.max(-fMax, Math.min(fMax, -vLong * 3200));
+              fxW = Math.max(-fMax, Math.min(fMax, -vLong * 3400));
             }
-            // Pure, Balanced RWD Drift Tire Model:
-            // Crisp front bite (B=19.5) for surgical counter-steer; smooth progressive rear breakaway under throttle!
-            const latB = w.isFront ? 19.5 : 14.5;
-            const latC = w.isFront ? 1.26 : 1.15;
-            fyW = -fMax * Math.sin(latC * Math.atan(latB * alpha));
-            // Throttle-controlled rear slip: more gas kicks tail wider, feathering holds angle, lift-off hooks up cleanly!
-            const lowSpdTorqueFactor = (!w.isFront) ? (1.0 + Math.max(0, 1.0 - absV / 28.0) * 1.25) : 1.0;
-            const hiSpdKeepGrip = (!w.isFront && absV > 32) ? 0.45 : 1.0;
-            const spinDecay = w.isFront ? 0.70 : (2.15 * lowSpdTorqueFactor * hiSpdKeepGrip);
-            fyW /= (1.0 + Math.min(3.4, (slipK * slipK) * spinDecay));
+            // Smooth Balanced Pacejka Lateral Formula: planted Autobahn stability at 180+ km/h & buttery progressive drifts!
+            const latB = w.isFront ? 16.8 : 15.6;
+            const latC = 1.26;
+            const latE = -0.15;
+            const bxLat = latB * alpha;
+            fyW = -fMax * Math.sin(latC * Math.atan(bxLat - latE * (bxLat - Math.atan(bxLat))));
+            // Smooth speed-tapered wheelspin lateral decay: effortless drifts 20-110 km/h, rock-solid grip above 130 km/h!
+            const driftSpdFade = Math.max(0.28, 1.0 - Math.max(0, absV - 28) / 26);
+            const spinFactor = w.isFront ? 0.65 : (1.95 * driftSpdFade);
+            fyW /= (1.0 + Math.min(3.5, (slipK * slipK) * spinFactor));
             const tm = Math.hypot(fxW, fyW);
             if (tm > fMax && tm > 1e-4) { fxW *= fMax / tm; fyW *= fMax / tm; }
           }
@@ -3523,7 +3563,7 @@
 
       // 5. Integrate 6-DOF Linear Velocity & Position
       state.vel.addScaledVector(fSum, dt / REAL_MASS);
-      if (state.vel.length() < 0.45 && gasIn === 0 && locUp.y > 0.85) {
+      if (state.vel.length() < 0.35 && effectiveGas < 0.03 && locUp.y > 0.85) {
         state.vel.multiplyScalar(0.72);
         state.angVel.multiplyScalar(0.75);
         for (let k = 0; k < 4; k++) wheelStates[k].omega *= 0.72;
@@ -3536,11 +3576,11 @@
       tLocal.set(tLocal.x * INV_IX, tLocal.y * INV_IY, tLocal.z * INV_IZ);
       angAccW.copy(tLocal).applyQuaternion(state.quat);
       state.angVel.addScaledVector(angAccW, dt);
-      // Pure Manual RWD Yaw Dynamics (Zero artificial auto-straightening — YOU balance the drift with throttle & steering!)
+      // Smooth Continuous Yaw Damping (zero sudden cliff at high speed; rock-solid at 160-240 km/h, fluid in drifts!)
       const betaSub = Math.atan2(vLat, Math.max(3.0, Math.abs(vFwd)));
-      const inDrift = (Math.abs(betaSub) > 0.12 && absV > 3.5) || state.handbrake;
-      const hiSpdYawStab = (!inDrift && absV > 28) ? (absV - 28) * 0.045 : 0;
-      const yawDamp = inDrift ? 0.34 : (0.92 + hiSpdYawStab);
+      const driftBlendY = Math.min(1, Math.max(0, (Math.abs(betaSub) - 0.10) / 0.22));
+      const hiSpdYawStab = Math.max(0, (absV - 24) * 0.075);
+      const yawDamp = (1.15 - driftBlendY * 0.62) + hiSpdYawStab;
       state.angVel.y *= Math.max(0, 1 - yawDamp * dt);
       state.angVel.x *= Math.max(0, 1 - 0.75 * dt); state.angVel.z *= Math.max(0, 1 - 0.75 * dt);
 
@@ -3796,7 +3836,7 @@
         1.11 + state.seatY + state.camVertG,
         0.06 + state.seatZ + state.camLonG
       );
-      matFrontGlass.opacity = 0.14; matDarkGlass.opacity = 0.26;
+      matFrontGlass.visible = false; matDarkGlass.visible = false;
       fpCameraRig.rotation.order = 'YXZ';
       fpCameraRig.rotation.y = state.lookYaw + state.camDriftYaw;
       fpCameraRig.rotation.x = THREE.MathUtils.degToRad(state.seatPitch) + state.lookPitch + state.camPitchG;
@@ -3808,7 +3848,7 @@
       camera.position.copy(tmpWorldPos);
       camera.quaternion.copy(tmpWorldQuat);
     } else {
-      matFrontGlass.opacity = 0.74; matDarkGlass.opacity = 0.94;
+      matFrontGlass.visible = true; matDarkGlass.visible = true; matFrontGlass.opacity = 0.62; matDarkGlass.opacity = 0.92;
       // Smooth Cinematic Forza/NFS-style 3rd-Person Chase Camera (zero jitter!):
       // Low hero stance, accel stretch & brake tuck, drift side-profile swing, horizon banking & speed FOV!
       const forwardMoving = vFwd > 4.0 && Math.abs(driftAngle) < 1.25;
@@ -3860,32 +3900,36 @@
       if (Math.abs(camera.fov - tpFov) > 0.04) { camera.fov += (tpFov - camera.fov) * Math.min(1, frameDt * 6.0); camera.updateProjectionMatrix(); }
     }
 
-    // Real World-Space 3D Snow Update (Flakes move in world coordinates and wrap cleanly around the car!)
-    const sp = snowGeo.attributes.position.array;
-    const halfBox = SNOW_BOX * 0.5;
-    const windX = Math.sin(now * 0.0004) * 0.9;
-    for (let i = 0; i < snowCount; i++) {
-      const idx = i * 3;
-      sp[idx]     += (snowDriftVel[idx] + windX) * frameDt;
-      sp[idx + 1] += snowDriftVel[idx + 1] * frameDt;
-      sp[idx + 2] += snowDriftVel[idx + 2] * frameDt;
+    // Real World-Space 2-Layer Swirling 3D Snowfall (keeps flakes strictly outside the cabin!)
+    const windX = Math.sin(now * 0.00055) * 2.1 + Math.cos(now * 0.0011) * 0.8;
+    const windZ = Math.cos(now * 0.00045) * 1.4;
+    const updateSnowLayer = (geo, vel, count, boxW) => {
+      const sp = geo.attributes.position.array;
+      const halfB = boxW * 0.5;
+      for (let i = 0; i < count; i++) {
+        const idx = i * 3;
+        const swirl = Math.sin(now * 0.002 + i * 0.7) * 0.65;
+        sp[idx]     += (vel[idx] + windX + swirl) * frameDt;
+        sp[idx + 1] += vel[idx + 1] * frameDt;
+        sp[idx + 2] += (vel[idx + 2] + windZ) * frameDt;
 
-      // Wrap each flake smoothly into the 3D volume around the car (true parallax speed!)
-      let dx = sp[idx] - state.x;
-      let dy = sp[idx + 1] - yC;
-      let dz = sp[idx + 2] - state.z;
-      if (dx > halfBox) sp[idx] -= SNOW_BOX; else if (dx < -halfBox) sp[idx] += SNOW_BOX;
-      if (dz > halfBox) sp[idx + 2] -= SNOW_BOX; else if (dz < -halfBox) sp[idx + 2] += SNOW_BOX;
-      if (dy < -1.0) sp[idx + 1] = yC + SNOW_H - Math.random() * 2.0;
-      else if (dy > SNOW_H + 1.0) sp[idx + 1] = yC + Math.random() * SNOW_H;
+        let dx = sp[idx] - state.x;
+        let dy = sp[idx + 1] - yC;
+        let dz = sp[idx + 2] - state.z;
+        if (dx > halfB) sp[idx] -= boxW; else if (dx < -halfB) sp[idx] += boxW;
+        if (dz > halfB) sp[idx + 2] -= boxW; else if (dz < -halfB) sp[idx + 2] += boxW;
+        if (dy < -1.0) sp[idx + 1] = yC + SNOW_H - Math.random() * 2.0;
+        else if (dy > SNOW_H + 1.0) sp[idx + 1] = yC + Math.random() * SNOW_H;
 
-      // Push any flake out of the car cabin volume so snow NEVER falls inside the interior!
-      dx = sp[idx] - state.x; dz = sp[idx + 2] - state.z; dy = sp[idx + 1] - state.pos.y;
-      if (dx * dx + dz * dz < 4.4 && dy > 0.0 && dy < 2.1) {
-        sp[idx + 1] = state.pos.y + 2.4 + Math.random() * 5.0;
+        dx = sp[idx] - state.x; dz = sp[idx + 2] - state.z; dy = sp[idx + 1] - state.pos.y;
+        if (dx * dx + dz * dz < 4.6 && dy > 0.0 && dy < 2.2) {
+          sp[idx + 1] = state.pos.y + 2.5 + Math.random() * 4.5;
+        }
       }
-    }
-    snowGeo.attributes.position.needsUpdate = true;
+      geo.attributes.position.needsUpdate = true;
+    };
+    updateSnowLayer(snowGeo, snowDriftVel, snowCount, SNOW_BOX);
+    updateSnowLayer(snowGeo2, snowDriftVel2, snowCount2, SNOW_BOX * 1.3);
 
     // Atmosphere & Dashboard Gauges
     const nightFactor = updateAtmosphere();
@@ -4374,7 +4418,7 @@
   window.onload = function() {
     updateRoadChunks(state.z);
     syncSeatUI();
-    setTimeOfDay(15.8);
+    setTimeOfDay(16.5);
     updateGearHud();
     drawInstrumentCluster(0, 900, false, false, false, false, 0, 0);
     const urlRoom = new URLSearchParams(window.location.search).get('room');
