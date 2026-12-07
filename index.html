@@ -178,6 +178,57 @@
     #hud-steer-left { left: 12px; bottom: 12px; }
     .steer-btn { width: 52px; height: 52px; }
   }
+
+  /* Online Multiplayer Panel & Live Badge */
+  #online-panel {
+    position: fixed; top: 56px; right: 16px; z-index: 36; width: 296px; max-height: calc(100vh - 74px);
+    overflow-y: auto; background: rgba(12, 18, 30, 0.90); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 16px; padding: 14px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55); display: none; flex-direction: column; gap: 11px;
+  }
+  #online-panel.open { display: flex; }
+  .mp-input {
+    width: 100%; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #fff; border-radius: 9px; padding: 7px 10px; font-size: 13px; font-weight: 600;
+    outline: none; user-select: text; -webkit-user-select: text;
+  }
+  .mp-input:focus { border-color: #38bdf8; background: rgba(56, 189, 248, 0.12); }
+  .mp-colors { display: flex; gap: 7px; align-items: center; }
+  .mp-swatch {
+    width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25);
+    cursor: pointer; transition: transform 0.15s, border-color 0.15s;
+  }
+  .mp-swatch:hover { transform: scale(1.12); }
+  .mp-swatch.active { border-color: #38bdf8; transform: scale(1.16); box-shadow: 0 0 10px rgba(56, 189, 248, 0.65); }
+  .mp-room-box {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.42);
+    border-radius: 10px; padding: 8px 10px;
+  }
+  .mp-code { font-size: 18px; font-weight: 900; letter-spacing: 0.14em; color: #7dd3fc; }
+  .mp-players-list { display: flex; flex-direction: column; gap: 5px; max-height: 115px; overflow-y: auto; }
+  .mp-player-row {
+    display: flex; align-items: center; justify-content: space-between; font-size: 12px;
+    background: rgba(255, 255, 255, 0.06); border-radius: 8px; padding: 5px 8px;
+  }
+  .mp-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; border: 1px solid rgba(255,255,255,0.4); }
+  #mp-hud-badge {
+    position: fixed; top: 14px; left: 16px; z-index: 25; display: none; flex-direction: column; gap: 6px;
+    max-width: 260px; pointer-events: none;
+  }
+  #mp-hud-badge.visible { display: flex; }
+  .mp-pill {
+    display: inline-flex; align-items: center; gap: 6px; width: fit-content;
+    background: rgba(12, 18, 30, 0.72); backdrop-filter: blur(10px);
+    border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 10px; padding: 5px 10px;
+    font-size: 12px; font-weight: 700; color: #e0f2fe;
+  }
+  .mp-live-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+  #mp-chat-feed { display: flex; flex-direction: column; gap: 3px; }
+  .mp-chat-line {
+    background: rgba(12, 18, 30, 0.68); border-radius: 7px; padding: 4px 8px;
+    font-size: 11.5px; color: #f1f5f9; width: fit-content; max-width: 255px; word-break: break-word;
+  }
 </style>
 </head>
 <body>
@@ -220,13 +271,70 @@
 </div>
 
 <!-- Discreet Top-Right Buttons -->
+<!-- Live Online Status & Mini Chat Feed -->
+<div id="mp-hud-badge">
+  <div class="mp-pill"><span class="mp-live-dot"></span><span id="mp-badge-text">Онлайн · 1</span></div>
+  <div id="mp-chat-feed"></div>
+</div>
+
 <div id="top-actions">
+  <button id="btn-online" class="icon-btn" title="Онлайн игра с друзьями (WebRTC / GitHub Pages)">🌐 Онлайн</button>
   <button id="btn-start-hold" class="icon-btn" title="Зажми чтобы завести / нажми чтобы заглушить (R)">🔑</button>
   <button id="btn-cam" class="icon-btn" title="Сменить камеру: 1-е / 3-е лицо (F)">🎥 1-е</button>
   <button id="btn-daynight" class="icon-btn" title="День / Ночь (N)">☀️</button>
   <button id="btn-lights" class="icon-btn" title="Фары (L)">💡</button>
   <button id="btn-sound" class="icon-btn" title="Звук (M)">🔊</button>
   <button id="btn-settings" class="icon-btn" title="Настройки, подвеска и посадка (Tab)">⚙️</button>
+</div>
+
+<!-- Online Multiplayer Panel (Zero-Backend WebRTC / PeerJS — works directly on GitHub Pages!) -->
+<div id="online-panel">
+  <div class="panel-sec">
+    <div class="panel-title">
+      <span>🌐 Онлайн-комната (P2P)</span>
+      <span id="mp-status-tag" style="font-size:11px;color:#94a3b8">Оффлайн</span>
+    </div>
+    <input id="mp-nick" class="mp-input" type="text" maxlength="16" placeholder="Твой ник (например, C180)">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px">
+      <span style="font-size:11px;color:#94a3b8;font-weight:600">Цвет W204</span>
+      <div class="mp-colors" id="mp-colors">
+        <button type="button" class="mp-swatch active" data-col="#f4f7fb" style="background:#f4f7fb" title="Polar White"></button>
+        <button type="button" class="mp-swatch" data-col="#131720" style="background:#131720" title="Obsidian Black"></button>
+        <button type="button" class="mp-swatch" data-col="#b8c4d4" style="background:#b8c4d4" title="Iridium Silver"></button>
+        <button type="button" class="mp-swatch" data-col="#b91c1c" style="background:#b91c1c" title="AMG Crimson"></button>
+        <button type="button" class="mp-swatch" data-col="#1d4ed8" style="background:#1d4ed8" title="Sapphire Blue"></button>
+        <button type="button" class="mp-swatch" data-col="#475569" style="background:#475569" title="Magno Grey"></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="mp-lobby-controls" class="panel-sec">
+    <button id="mp-btn-host" class="sm-btn active" style="padding:9px 10px;font-weight:700">✨ Создать комнату</button>
+    <div style="display:flex;gap:6px;margin-top:4px">
+      <input id="mp-join-code" class="mp-input" type="text" maxlength="6" placeholder="Код (напр. 7K3P)" style="text-transform:uppercase;flex:1">
+      <button id="mp-btn-join" class="sm-btn" style="flex:0 0 auto;padding:7px 14px;font-weight:700">Войти</button>
+    </div>
+  </div>
+
+  <div id="mp-room-active" class="panel-sec" style="display:none">
+    <div class="mp-room-box">
+      <div>
+        <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;font-weight:700">Код комнаты</div>
+        <div id="mp-room-code-display" class="mp-code">----</div>
+      </div>
+      <button id="mp-btn-copy" class="sm-btn active" style="flex:0 0 auto;padding:7px 10px">📋 Ссылка</button>
+    </div>
+    <div class="mp-players-list" id="mp-players-list"></div>
+    <div class="btn-row">
+      <button id="mp-btn-tp" class="sm-btn">📍 К другу</button>
+      <button id="mp-btn-horn" class="sm-btn">📣 Сигнал (H)</button>
+    </div>
+    <div style="display:flex;gap:6px">
+      <input id="mp-chat-input" class="mp-input" type="text" maxlength="80" placeholder="Написать в чат...">
+      <button id="mp-btn-send" class="sm-btn" style="flex:0 0 auto;padding:7px 11px">➤</button>
+    </div>
+    <button id="mp-btn-leave" class="sm-btn" style="color:#fca5a5;border-color:rgba(248,113,113,0.35)">Выйти из комнаты</button>
+  </div>
 </div>
 
 <!-- Collapsible Settings Drawer -->
@@ -378,6 +486,7 @@
 <div id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 (function() {
   'use strict';
@@ -874,6 +983,23 @@
     playShift() {
       this.playClick(145, 0.065, 0.12);
       setTimeout(() => this.playClick(98, 0.08, 0.10), 46);
+    },
+    playHorn() {
+      if (!this.enabled || !this.started || !this.ctx) return;
+      try {
+        const now = this.ctx.currentTime;
+        [410, 510].forEach((freq) => {
+          const o = this.ctx.createOscillator(), g = this.ctx.createGain(), f = this.ctx.createBiquadFilter();
+          o.type = 'sawtooth'; o.frequency.value = freq;
+          f.type = 'bandpass'; f.frequency.value = freq * 1.4; f.Q.value = 1.8;
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(0.085, now + 0.025);
+          g.gain.setValueAtTime(0.085, now + 0.24);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+          o.connect(f); f.connect(g); g.connect(this.cabinFilter);
+          o.start(now); o.stop(now + 0.35);
+        });
+      } catch (e) {}
     },
     playHandbrake(engaged) {
       if (engaged) {
@@ -2721,6 +2847,7 @@
 
   // Event Listeners
   window.addEventListener('keydown', (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
     audio.resume();
     const code = e.code;
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(code)) e.preventDefault();
@@ -2731,6 +2858,7 @@
       else if (code === 'Space') audio.playHandbrake(true);
       else if (code === 'KeyL') toggleLights();
       else if (code === 'KeyN') toggleDayNight();
+      else if (code === 'KeyH') { audio.playHorn(); if (window._mpSendHorn) window._mpSendHorn(); }
       else if (code === 'KeyV') { state.wipersOn = !state.wipersOn; chkWipers.checked = state.wipersOn; audio.playClick(420, 0.04, 0.07); }
       else if (code === 'KeyM') { audio.enabled = !audio.enabled; btnSound.textContent = audio.enabled ? '🔊' : '🔇'; }
       else if (code === 'KeyX') { state.lookYaw = 0; state.lookPitch = 0; state.tpOrbitYaw = 0; state.tpOrbitPitch = 0.14; }
@@ -2758,6 +2886,7 @@
     keys[code] = true;
   });
   window.addEventListener('keyup', (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
     if (e.code === 'Space') audio.playHandbrake(false);
     if (e.code === 'KeyR') {
       if (state.cranking && !state.engineRunning) {
@@ -3794,6 +3923,7 @@
       indSpin.className = 'ind-pill active-spin';
     } else indSpin.style.display = 'none';
 
+    updateMultiplayer(frameDt, now);
     audio.update(state.rpm, effectiveGas, spdKmh, activeSlip, surface === 'snow', state.engineRunning && !state.stalled, state.camMode === 'fp');
     renderer.render(scene, camera);
   }
@@ -3804,13 +3934,457 @@
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
+  // =========================================================================
+  // --- ZERO-BACKEND WEBRTC ONLINE MULTIPLAYER (PeerJS — GitHub Pages Ready!) ---
+  // =========================================================================
+  const btnOnline = document.getElementById('btn-online');
+  const onlinePanel = document.getElementById('online-panel');
+  const mpNickEl = document.getElementById('mp-nick');
+  const mpStatusTag = document.getElementById('mp-status-tag');
+  const mpLobbyControls = document.getElementById('mp-lobby-controls');
+  const mpRoomActive = document.getElementById('mp-room-active');
+  const mpRoomCodeDisplay = document.getElementById('mp-room-code-display');
+  const mpPlayersListEl = document.getElementById('mp-players-list');
+  const mpJoinCodeEl = document.getElementById('mp-join-code');
+  const mpHudBadge = document.getElementById('mp-hud-badge');
+  const mpBadgeText = document.getElementById('mp-badge-text');
+  const mpChatFeed = document.getElementById('mp-chat-feed');
+  const mpChatInput = document.getElementById('mp-chat-input');
+
+  const mp = {
+    peer: null,
+    isHost: false,
+    connected: false,
+    roomCode: '',
+    myId: '',
+    myName: localStorage.getItem('w204_nick') || ('C180_' + Math.floor(10 + Math.random() * 89)),
+    myColor: localStorage.getItem('w204_color') || '#f4f7fb',
+    hostConn: null,
+    conns: new Map(),
+    remoteStates: new Map(),
+    remoteCars: new Map(),
+    lastSendTime: 0
+  };
+  mpNickEl.value = mp.myName;
+  matWhitePaint.color.set(mp.myColor);
+  document.querySelectorAll('.mp-swatch').forEach(sw => {
+    sw.classList.toggle('active', sw.dataset.col === mp.myColor);
+    sw.addEventListener('click', () => {
+      mp.myColor = sw.dataset.col;
+      localStorage.setItem('w204_color', mp.myColor);
+      matWhitePaint.color.set(mp.myColor);
+      document.querySelectorAll('.mp-swatch').forEach(b => b.classList.toggle('active', b === sw));
+      audio.playClick(540, 0.03, 0.07);
+    });
+  });
+  mpNickEl.addEventListener('input', () => {
+    mp.myName = (mpNickEl.value.trim() || 'C180').slice(0, 16);
+    localStorage.setItem('w204_nick', mp.myName);
+  });
+
+  btnOnline.addEventListener('click', () => {
+    onlinePanel.classList.toggle('open');
+    btnOnline.classList.toggle('active', onlinePanel.classList.contains('open') || mp.connected);
+    if (onlinePanel.classList.contains('open')) {
+      settingsPanel.classList.remove('open');
+      btnSettings.classList.remove('active');
+    }
+    audio.playClick(560, 0.04, 0.08);
+  });
+
+  function mpPushChat(author, text, color) {
+    const line = document.createElement('div');
+    line.className = 'mp-chat-line';
+    const b = document.createElement('strong');
+    b.style.color = color || '#7dd3fc';
+    b.textContent = author + ': ';
+    line.appendChild(b);
+    line.appendChild(document.createTextNode(text));
+    mpChatFeed.appendChild(line);
+    while (mpChatFeed.children.length > 4) mpChatFeed.removeChild(mpChatFeed.firstChild);
+    setTimeout(() => { if (line.parentNode) line.parentNode.removeChild(line); }, 7500);
+  }
+
+  function createRemoteW204(peerId, name, colorHex) {
+    const root = new THREE.Group();
+    const paintMat = matWhitePaint.clone();
+    paintMat.color.set(colorHex || '#f4f7fb');
+    const tailMat = w204TailMat.clone();
+    const xenonMat = matXenon.clone();
+    const drlMat = matDRL.clone();
+
+    const bodyClone = w204Wrapper.clone(true);
+    bodyClone.traverse((ch) => {
+      if (ch.isMesh) {
+        if (ch.material === matWhitePaint) ch.material = paintMat;
+        else if (ch.material === w204TailMat) ch.material = tailMat;
+        else if (ch.material === matXenon) ch.material = xenonMat;
+        else if (ch.material === matDRL) ch.material = drlMat;
+      }
+    });
+    root.add(bodyClone);
+
+    const rw = {
+      FL: createAMGWheel(false),
+      FR: createAMGWheel(true),
+      RL: createAMGWheel(false),
+      RR: createAMGWheel(true)
+    };
+    rw.FL.group.position.set(-HALF_TRACK, 0.34, -1.38);
+    rw.FR.group.position.set( HALF_TRACK, 0.34, -1.38);
+    rw.RL.group.position.set(-HALF_TRACK, 0.34,  1.38);
+    rw.RR.group.position.set( HALF_TRACK, 0.34,  1.38);
+    Object.values(rw).forEach(w => root.add(w.group));
+
+    const lc = document.createElement('canvas'); lc.width = 256; lc.height = 64;
+    const lctx = lc.getContext('2d');
+    const ltex = new THREE.CanvasTexture(lc);
+    const lspr = new THREE.Sprite(new THREE.SpriteMaterial({ map: ltex, transparent: true, depthTest: false }));
+    lspr.scale.set(2.2, 0.55, 1);
+    lspr.position.set(0, 2.05, 0);
+    root.add(lspr);
+
+    scene.add(root);
+    const rc = {
+      id: peerId, name: name || 'Друг', color: colorHex || '#f4f7fb',
+      root, paintMat, tailMat, xenonMat, drlMat, wheels: rw,
+      lctx, ltex, lastLabelSpd: -1,
+      pos: new THREE.Vector3(state.pos.x + 3.5, state.pos.y, state.pos.z),
+      tPos: new THREE.Vector3(state.pos.x + 3.5, state.pos.y, state.pos.z),
+      quat: new THREE.Quaternion(), tQuat: new THREE.Quaternion(),
+      steer: 0, tSteer: 0, wRot: 0, tWRot: 0, spd: 0, brk: 0, lgt: 0, slp: 0,
+      smokeCd: 0, lastSeen: performance.now()
+    };
+    drawRemoteLabel(rc, 0);
+    mp.remoteCars.set(peerId, rc);
+    return rc;
+  }
+
+  function drawRemoteLabel(rc, spd) {
+    const sInt = Math.round(spd || 0);
+    if (sInt === rc.lastLabelSpd) return;
+    rc.lastLabelSpd = sInt;
+    const c = rc.lctx;
+    c.clearRect(0, 0, 256, 64);
+    c.fillStyle = 'rgba(12, 18, 30, 0.78)';
+    c.beginPath(); c.roundRect(12, 8, 232, 46, 12); c.fill();
+    c.strokeStyle = 'rgba(56, 189, 248, 0.72)'; c.lineWidth = 2.5; c.stroke();
+    c.fillStyle = '#ffffff'; c.font = 'bold 21px sans-serif'; c.textAlign = 'center';
+    c.fillText(rc.name, 128, 31);
+    c.fillStyle = '#7dd3fc'; c.font = 'bold 14px sans-serif';
+    c.fillText(sInt + ' км/ч', 128, 48);
+    rc.ltex.needsUpdate = true;
+  }
+
+  function removeRemoteW204(peerId) {
+    const rc = mp.remoteCars.get(peerId);
+    if (rc) {
+      scene.remove(rc.root);
+      mp.remoteCars.delete(peerId);
+    }
+    mp.remoteStates.delete(peerId);
+    refreshMpPlayersUI();
+  }
+
+  function refreshMpPlayersUI() {
+    const total = 1 + mp.remoteCars.size;
+    mpBadgeText.textContent = (mp.roomCode ? ('Комната ' + mp.roomCode + ' · ') : 'Онлайн · ') + total + ' чел.';
+    mpHudBadge.classList.toggle('visible', mp.connected);
+    mpPlayersListEl.innerHTML = '';
+    const addRow = (nm, col, spd, isMe) => {
+      const row = document.createElement('div');
+      row.className = 'mp-player-row';
+      row.innerHTML = '<span><span class="mp-dot" style="background:' + col + '"></span>' + nm + (isMe ? ' (ты)' : '') + '</span><span style="color:#94a3b8;font-weight:700">' + Math.round(spd) + ' км/ч</span>';
+      mpPlayersListEl.appendChild(row);
+    };
+    addRow(mp.myName, mp.myColor, Math.hypot(state.vx, state.vz) * 3.6, true);
+    mp.remoteCars.forEach(rc => addRow(rc.name, rc.color, rc.spd, false));
+  }
+
+  function packMyState() {
+    return {
+      id: mp.myId, nm: mp.myName, col: mp.myColor,
+      x: +state.pos.x.toFixed(2), y: +state.pos.y.toFixed(2), z: +state.pos.z.toFixed(2),
+      qx: +state.quat.x.toFixed(3), qy: +state.quat.y.toFixed(3), qz: +state.quat.z.toFixed(3), qw: +state.quat.w.toFixed(3),
+      st: +(wheelMeshes.FL.group.rotation.y).toFixed(3),
+      wr: +(wheelStates[2].rot).toFixed(2),
+      spd: Math.round(Math.hypot(state.vx, state.vz) * 3.6),
+      brk: (state.brakeAnim > 0.1 || state.handbrake) ? 1 : 0,
+      lgt: state.lightsOn ? 1 : 0,
+      slp: +(Math.min(1, Math.max(Math.abs(wheelStates[2].slipRatio), Math.abs(wheelStates[3].slipRatio)) * 0.65)).toFixed(2)
+    };
+  }
+
+  function applyRemotePacket(p) {
+    if (!p || !p.id || p.id === mp.myId) return;
+    let rc = mp.remoteCars.get(p.id);
+    if (!rc) {
+      rc = createRemoteW204(p.id, p.nm, p.col);
+      rc.pos.set(p.x, p.y, p.z);
+      rc.quat.set(p.qx, p.qy, p.qz, p.qw);
+      mpPushChat('Система', (p.nm || 'Игрок') + ' зашёл в комнату', '#4ade80');
+      refreshMpPlayersUI();
+    }
+    if (p.col && p.col !== rc.color) { rc.color = p.col; rc.paintMat.color.set(p.col); }
+    if (p.nm && p.nm !== rc.name) { rc.name = p.nm; rc.lastLabelSpd = -1; }
+    rc.tPos.set(p.x, p.y, p.z);
+    rc.tQuat.set(p.qx, p.qy, p.qz, p.qw);
+    rc.tSteer = p.st || 0;
+    rc.tWRot = p.wr || 0;
+    rc.spd = p.spd || 0;
+    rc.brk = p.brk || 0;
+    rc.lgt = p.lgt || 0;
+    rc.slp = p.slp || 0;
+    rc.lastSeen = performance.now();
+  }
+
+  function mpBroadcast(msg, excludeId) {
+    if (mp.isHost) {
+      mp.conns.forEach((conn, pid) => {
+        if (pid !== excludeId && conn.open) { try { conn.send(msg); } catch (e) {} }
+      });
+    } else if (mp.hostConn && mp.hostConn.open) {
+      try { mp.hostConn.send(msg); } catch (e) {}
+    }
+  }
+
+  function mpDisconnect() {
+    mp.conns.forEach(c => { try { c.close(); } catch (e) {} });
+    mp.conns.clear();
+    if (mp.hostConn) { try { mp.hostConn.close(); } catch (e) {} mp.hostConn = null; }
+    if (mp.peer) { try { mp.peer.destroy(); } catch (e) {} mp.peer = null; }
+    Array.from(mp.remoteCars.keys()).forEach(removeRemoteW204);
+    mp.connected = false; mp.isHost = false; mp.roomCode = '';
+    mpLobbyControls.style.display = 'flex';
+    mpRoomActive.style.display = 'none';
+    mpStatusTag.textContent = 'Оффлайн'; mpStatusTag.style.color = '#94a3b8';
+    mpHudBadge.classList.remove('visible');
+    btnOnline.classList.toggle('active', onlinePanel.classList.contains('open'));
+  }
+
+  function mpStartRoom(isHost, code) {
+    if (typeof Peer === 'undefined') {
+      showToast('PeerJS не загрузился (нужен интернет / GitHub Pages)', 3200);
+      return;
+    }
+    mpDisconnect();
+    const cleanCode = (code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    if (!cleanCode) { showToast('Введи код комнаты!', 1800); return; }
+    mp.isHost = isHost;
+    mp.roomCode = cleanCode;
+    mpStatusTag.textContent = 'Подключение...'; mpStatusTag.style.color = '#fbbf24';
+
+    const peerOpts = {
+      debug: 0,
+      config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] }
+    };
+    const peerId = isHost ? ('c180-alpine-' + cleanCode) : undefined;
+    const peer = new Peer(peerId, peerOpts);
+    mp.peer = peer;
+
+    peer.on('open', (id) => {
+      mp.myId = id;
+      if (isHost) {
+        mp.connected = true;
+        mpStatusTag.textContent = 'Хост (Онлайн)'; mpStatusTag.style.color = '#4ade80';
+        mpRoomCodeDisplay.textContent = cleanCode;
+        mpLobbyControls.style.display = 'none';
+        mpRoomActive.style.display = 'flex';
+        btnOnline.classList.add('active');
+        refreshMpPlayersUI();
+        showToast('Комната ' + cleanCode + ' создана! Скинь ссылку другу', 2800);
+      } else {
+        const conn = peer.connect('c180-alpine-' + cleanCode, { reliable: false });
+        mp.hostConn = conn;
+        conn.on('open', () => {
+          mp.connected = true;
+          mpStatusTag.textContent = 'Подключён'; mpStatusTag.style.color = '#4ade80';
+          mpRoomCodeDisplay.textContent = cleanCode;
+          mpLobbyControls.style.display = 'none';
+          mpRoomActive.style.display = 'flex';
+          btnOnline.classList.add('active');
+          refreshMpPlayersUI();
+          showToast('Подключился к комнате ' + cleanCode + '!', 2400);
+        });
+        conn.on('data', (data) => {
+          if (!data || !data.t) return;
+          if (data.t === 'snap' && Array.isArray(data.p)) {
+            data.p.forEach(applyRemotePacket);
+          } else if (data.t === 'leave') {
+            removeRemoteW204(data.id);
+          } else if (data.t === 'chat') {
+            mpPushChat(data.nm, data.txt, data.col);
+          } else if (data.t === 'horn') {
+            audio.playHorn();
+          }
+        });
+        conn.on('close', () => { showToast('Хост закрыл комнату', 2400); mpDisconnect(); });
+        conn.on('error', () => { showToast('Ошибка соединения с комнатой', 2400); mpDisconnect(); });
+      }
+    });
+
+    if (isHost) {
+      peer.on('connection', (conn) => {
+        conn.on('open', () => { mp.conns.set(conn.peer, conn); });
+        conn.on('data', (data) => {
+          if (!data || !data.t) return;
+          if (data.t === 'me' && data.p) {
+            mp.remoteStates.set(conn.peer, data.p);
+            applyRemotePacket(data.p);
+          } else if (data.t === 'chat') {
+            mpPushChat(data.nm, data.txt, data.col);
+            mpBroadcast(data, conn.peer);
+          } else if (data.t === 'horn') {
+            audio.playHorn();
+            mpBroadcast(data, conn.peer);
+          }
+        });
+        conn.on('close', () => {
+          mp.conns.delete(conn.peer);
+          removeRemoteW204(conn.peer);
+          mpBroadcast({ t: 'leave', id: conn.peer });
+        });
+      });
+    }
+
+    peer.on('error', (err) => {
+      const msg = (err && err.type === 'unavailable-id') ? 'Код уже занят, попробуй ещё раз' : 'Не удалось подключиться (' + (err && err.type || 'сеть') + ')';
+      showToast(msg, 2800);
+      mpDisconnect();
+    });
+  }
+
+  window._mpSendHorn = () => {
+    if (mp.connected) mpBroadcast({ t: 'horn', id: mp.myId });
+  };
+
+  document.getElementById('mp-btn-host').addEventListener('click', () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = '';
+    for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    mpStartRoom(true, code);
+  });
+  document.getElementById('mp-btn-join').addEventListener('click', () => {
+    mpStartRoom(false, mpJoinCodeEl.value);
+  });
+  document.getElementById('mp-btn-leave').addEventListener('click', () => {
+    mpDisconnect();
+    showToast('Вышел из онлайн-комнаты', 1600);
+  });
+  document.getElementById('mp-btn-copy').addEventListener('click', () => {
+    const url = window.location.href.split('?')[0] + '?room=' + mp.roomCode;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(() => showToast('Ссылка скопирована! Скинь другу', 2200)).catch(() => showToast('Код комнаты: ' + mp.roomCode, 2400));
+    } else {
+      showToast('Код комнаты: ' + mp.roomCode, 2400);
+    }
+  });
+  document.getElementById('mp-btn-horn').addEventListener('click', () => {
+    audio.resume(); audio.playHorn();
+    if (mp.connected) mpBroadcast({ t: 'horn', id: mp.myId });
+  });
+  document.getElementById('mp-btn-tp').addEventListener('click', () => {
+    const first = mp.remoteCars.values().next().value;
+    if (!first) { showToast('Пока нет друзей в комнате', 1800); return; }
+    const fFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(first.quat);
+    const fRight = new THREE.Vector3(1, 0, 0).applyQuaternion(first.quat);
+    const tx = first.pos.x + fRight.x * 3.4 - fFwd.x * 2.5;
+    const tz = first.pos.z + fRight.z * 3.4 - fFwd.z * 2.5;
+    const ty = getTerrainHeight(tx, tz) + 0.14;
+    state.pos.set(tx, ty, tz); state.vel.set(0, 0, 0); state.angVel.set(0, 0, 0);
+    state.quat.copy(first.quat);
+    state.x = tx; state.y = ty; state.z = tz; state.vx = 0; state.vy = 0; state.vz = 0;
+    wheelStates.forEach(w => { w.omega = 0; w.slipRatio = 0; w.slipAngle = 0; });
+    showToast('Телепорт к ' + first.name + '!', 1800);
+  });
+  const sendChatNow = () => {
+    const txt = mpChatInput.value.trim();
+    if (!txt || !mp.connected) return;
+    mpChatInput.value = '';
+    mpPushChat(mp.myName, txt, '#7dd3fc');
+    mpBroadcast({ t: 'chat', nm: mp.myName, txt, col: '#7dd3fc' });
+  };
+  document.getElementById('mp-btn-send').addEventListener('click', sendChatNow);
+  mpChatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChatNow(); });
+
+  let mpUiTick = 0;
+  function updateMultiplayer(frameDt, now) {
+    if (!mp.connected) return;
+    if (now - mp.lastSendTime > 50) {
+      mp.lastSendTime = now;
+      const myPkt = packMyState();
+      if (mp.isHost) {
+        const all = [myPkt];
+        mp.remoteStates.forEach(p => all.push(p));
+        mpBroadcast({ t: 'snap', p: all });
+      } else if (mp.hostConn && mp.hostConn.open) {
+        try { mp.hostConn.send({ t: 'me', p: myPkt }); } catch (e) {}
+      }
+      mpUiTick++;
+      if (mpUiTick % 6 === 0) refreshMpPlayersUI();
+    }
+
+    const lerpK = Math.min(1, frameDt * 12.5);
+    mp.remoteCars.forEach((rc, pid) => {
+      if (now - rc.lastSeen > 8000) { removeRemoteW204(pid); return; }
+      rc.pos.lerp(rc.tPos, lerpK);
+      rc.quat.slerp(rc.tQuat, lerpK);
+      rc.steer += (rc.tSteer - rc.steer) * lerpK;
+      rc.wRot += (rc.tWRot - rc.wRot) * lerpK;
+
+      rc.root.position.copy(rc.pos);
+      rc.root.quaternion.copy(rc.quat);
+      rc.wheels.FL.group.rotation.y = rc.steer;
+      rc.wheels.FR.group.rotation.y = rc.steer;
+      Object.values(rc.wheels).forEach(w => { w.spin.rotation.x = rc.wRot; });
+      rc.tailMat.emissiveIntensity = rc.brk ? 2.2 : (rc.lgt ? 0.75 : 0.25);
+      rc.xenonMat.emissiveIntensity = rc.lgt ? 2.6 : 0.35;
+      drawRemoteLabel(rc, rc.spd);
+
+      rc.smokeCd -= frameDt;
+      if (rc.slp > 0.34 && rc.smokeCd <= 0) {
+        rc.smokeCd = 0.065;
+        const rFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(rc.quat);
+        const rRight = new THREE.Vector3(1, 0, 0).applyQuaternion(rc.quat);
+        [-0.79, 0.79].forEach(s => {
+          const sx = rc.pos.x + rRight.x * s - rFwd.x * 1.38;
+          const sz = rc.pos.z + rRight.z * s - rFwd.z * 1.38;
+          spawnTireSmoke(sx, getTerrainHeight(sx, sz), sz);
+        });
+      }
+
+      const dx = state.pos.x - rc.pos.x, dz = state.pos.z - rc.pos.z;
+      const distSq = dx * dx + dz * dz;
+      const minD = 2.05;
+      if (distSq < minD * minD && distSq > 0.001) {
+        const d = Math.sqrt(distSq);
+        const nx = dx / d, nz = dz / d;
+        state.pos.x += nx * (minD - d) * 0.55;
+        state.pos.z += nz * (minD - d) * 0.55;
+        const vn = state.vel.x * nx + state.vel.z * nz;
+        if (vn < 0) {
+          state.vel.x -= 1.15 * vn * nx;
+          state.vel.z -= 1.15 * vn * nz;
+          if (-vn > 3.5) audio.playCrash(Math.min(0.8, -vn / 18));
+        }
+      }
+    });
+  }
+
   window.onload = function() {
     updateRoadChunks(state.z);
     syncSeatUI();
-    setTimeOfDay(11.5);
+    setTimeOfDay(15.8);
     updateGearHud();
     drawInstrumentCluster(0, 900, false, false, false, false, 0, 0);
-    showToast('Зажми R чтобы завести мотор · F — 1-е/3-е лицо · ⚙️ — загрузка своих звуков', 4800);
+    const urlRoom = new URLSearchParams(window.location.search).get('room');
+    if (urlRoom) {
+      mpJoinCodeEl.value = urlRoom.toUpperCase();
+      onlinePanel.classList.add('open');
+      setTimeout(() => mpStartRoom(false, urlRoom), 600);
+    } else {
+      showToast('Зажми R чтобы завести · 🌐 Онлайн — играть с другом · F — камера', 4600);
+    }
     requestAnimationFrame(step);
   };
 })();
