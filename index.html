@@ -486,7 +486,6 @@
 <div id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 (function() {
   'use strict';
@@ -4182,23 +4181,55 @@
     rc.lastSeen = performance.now();
   }
 
-  function mpBroadcast(msg, excludeId) {
-    if (mp.isHost) {
-      mp.conns.forEach((conn, pid) => {
-        if (pid !== excludeId && conn.open) { try { conn.send(msg); } catch (e) {} }
-      });
-    } else if (mp.hostConn && mp.hostConn.open) {
-      try { mp.hostConn.send(msg); } catch (e) {}
-    }
+  // Pure-JS Zero-Dependency MQTT 3.1.1 over Secure WebSockets (works on GitHub Pages, 4G/5G, Wi-Fi & behind strict NAT!)
+  const MQTT_BROKERS = [
+    'wss://broker.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt',
+    'wss://test.mosquitto.org:8081'
+  ];
+  const _te = new TextEncoder(), _td = new TextDecoder();
+  function mqttEncodeVarInt(n) {
+    const out = [];
+    do { let b = n % 128; n = Math.floor(n / 128); if (n > 0) b |= 128; out.push(b); } while (n > 0);
+    return out;
+  }
+  function mqttEncodeStr(s) {
+    const b = _te.encode(s);
+    const out = new Uint8Array(2 + b.length);
+    out[0] = (b.length >> 8) & 0xff; out[1] = b.length & 0xff;
+    out.set(b, 2);
+    return out;
+  }
+  function mqttPacket(type, bodyParts) {
+    let total = 0;
+    for (let i = 0; i < bodyParts.length; i++) total += bodyParts[i].length;
+    const rl = mqttEncodeVarInt(total);
+    const pkt = new Uint8Array(1 + rl.length + total);
+    pkt[0] = type;
+    pkt.set(rl, 1);
+    let off = 1 + rl.length;
+    for (let i = 0; i < bodyParts.length; i++) { pkt.set(bodyParts[i], off); off += bodyParts[i].length; }
+    return pkt;
+  }
+
+  function mpBroadcast(msg) {
+    if (!mp.ws || mp.ws.readyState !== 1 || !mp.topic) return;
+    try {
+      const payload = _te.encode(JSON.stringify(msg));
+      const pkt = mqttPacket(0x30, [mqttEncodeStr(mp.topic), payload]);
+      mp.ws.send(pkt);
+    } catch (e) {}
   }
 
   function mpDisconnect() {
-    mp.conns.forEach(c => { try { c.close(); } catch (e) {} });
-    mp.conns.clear();
-    if (mp.hostConn) { try { mp.hostConn.close(); } catch (e) {} mp.hostConn = null; }
-    if (mp.peer) { try { mp.peer.destroy(); } catch (e) {} mp.peer = null; }
+    if (mp.pingTimer) { clearInterval(mp.pingTimer); mp.pingTimer = null; }
+    if (mp.connTimeout) { clearTimeout(mp.connTimeout); mp.connTimeout = null; }
+    if (mp.connected && mp.ws && mp.ws.readyState === 1) {
+      mpBroadcast({ t: 'leave', id: mp.myId });
+    }
+    if (mp.ws) { try { mp.ws.onclose = null; mp.ws.onerror = null; mp.ws.close(); } catch (e) {} mp.ws = null; }
     Array.from(mp.remoteCars.keys()).forEach(removeRemoteW204);
-    mp.connected = false; mp.isHost = false; mp.roomCode = '';
+    mp.connected = false; mp.isHost = false; mp.roomCode = ''; mp.topic = '';
     mpLobbyControls.style.display = 'flex';
     mpRoomActive.style.display = 'none';
     mpStatusTag.textContent = 'Оффлайн'; mpStatusTag.style.color = '#94a3b8';
@@ -4206,96 +4237,119 @@
     btnOnline.classList.toggle('active', onlinePanel.classList.contains('open'));
   }
 
-  function mpStartRoom(isHost, code) {
-    if (typeof Peer === 'undefined') {
-      showToast('PeerJS не загрузился (нужен интернет / GitHub Pages)', 3200);
-      return;
+  function mpStartRoom(isHost, code, brokerIdx) {
+    const bIdx = brokerIdx || 0;
+    if (bIdx === 0) mpDisconnect();
+    else {
+      if (mp.connTimeout) { clearTimeout(mp.connTimeout); mp.connTimeout = null; }
+      if (mp.ws) { try { mp.ws.onclose = null; mp.ws.onerror = null; mp.ws.close(); } catch (e) {} mp.ws = null; }
     }
-    mpDisconnect();
     const cleanCode = (code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
     if (!cleanCode) { showToast('Введи код комнаты!', 1800); return; }
+
     mp.isHost = isHost;
     mp.roomCode = cleanCode;
-    mpStatusTag.textContent = 'Подключение...'; mpStatusTag.style.color = '#fbbf24';
+    mp.topic = 'w204alpine/v1/' + cleanCode;
+    mp.myId = 'u' + Math.random().toString(36).slice(2, 9);
+    mpStatusTag.textContent = bIdx === 0 ? 'Подключение...' : ('Сервер ' + (bIdx + 1) + '...');
+    mpStatusTag.style.color = '#fbbf24';
 
-    const peerOpts = {
-      debug: 0,
-      config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] }
-    };
-    const peerId = isHost ? ('c180-alpine-' + cleanCode) : undefined;
-    const peer = new Peer(peerId, peerOpts);
-    mp.peer = peer;
+    const url = MQTT_BROKERS[bIdx];
+    let ws;
+    try {
+      ws = new WebSocket(url, ['mqtt']);
+      ws.binaryType = 'arraybuffer';
+    } catch (err) {
+      if (bIdx + 1 < MQTT_BROKERS.length) { mpStartRoom(isHost, cleanCode, bIdx + 1); return; }
+      showToast('Не удалось открыть WebSocket соединение', 2800);
+      mpDisconnect();
+      return;
+    }
+    mp.ws = ws;
 
-    peer.on('open', (id) => {
-      mp.myId = id;
-      if (isHost) {
-        mp.connected = true;
-        mpStatusTag.textContent = 'Хост (Онлайн)'; mpStatusTag.style.color = '#4ade80';
-        mpRoomCodeDisplay.textContent = cleanCode;
-        mpLobbyControls.style.display = 'none';
-        mpRoomActive.style.display = 'flex';
-        btnOnline.classList.add('active');
-        refreshMpPlayersUI();
-        showToast('Комната ' + cleanCode + ' создана! Скинь ссылку другу', 2800);
+    const tryNextBroker = () => {
+      if (mp.connected) return;
+      if (bIdx + 1 < MQTT_BROKERS.length) {
+        mpStartRoom(isHost, cleanCode, bIdx + 1);
       } else {
-        const conn = peer.connect('c180-alpine-' + cleanCode, { reliable: false });
-        mp.hostConn = conn;
-        conn.on('open', () => {
+        showToast('Нет связи с онлайн-сервером (проверь интернет)', 3000);
+        mpDisconnect();
+      }
+    };
+    mp.connTimeout = setTimeout(tryNextBroker, 3800);
+
+    ws.onopen = () => {
+      // Send MQTT 3.1.1 CONNECT packet
+      const vh = new Uint8Array([0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, 0x00, 0x1e]);
+      ws.send(mqttPacket(0x10, [vh, mqttEncodeStr('w204_' + mp.myId)]));
+    };
+
+    ws.onmessage = (ev) => {
+      const data = new Uint8Array(ev.data);
+      let off = 0;
+      while (off < data.length) {
+        const hdr = data[off++];
+        let mul = 1, remLen = 0, byte;
+        do {
+          if (off >= data.length) return;
+          byte = data[off++];
+          remLen += (byte & 127) * mul;
+          mul *= 128;
+        } while ((byte & 128) !== 0);
+        const end = off + remLen;
+        if (end > data.length) return;
+
+        const pktType = hdr & 0xf0;
+        if (pktType === 0x20) {
+          // CONNACK received! Subscribe to room topic & mark connected!
+          if (mp.connTimeout) { clearTimeout(mp.connTimeout); mp.connTimeout = null; }
+          const subHdr = new Uint8Array([0x00, 0x01]);
+          const qos = new Uint8Array([0x00]);
+          ws.send(mqttPacket(0x82, [subHdr, mqttEncodeStr(mp.topic), qos]));
+
           mp.connected = true;
-          mpStatusTag.textContent = 'Подключён'; mpStatusTag.style.color = '#4ade80';
+          mpStatusTag.textContent = 'Онлайн ✓'; mpStatusTag.style.color = '#4ade80';
           mpRoomCodeDisplay.textContent = cleanCode;
           mpLobbyControls.style.display = 'none';
           mpRoomActive.style.display = 'flex';
           btnOnline.classList.add('active');
           refreshMpPlayersUI();
-          showToast('Подключился к комнате ' + cleanCode + '!', 2400);
-        });
-        conn.on('data', (data) => {
-          if (!data || !data.t) return;
-          if (data.t === 'snap' && Array.isArray(data.p)) {
-            data.p.forEach(applyRemotePacket);
-          } else if (data.t === 'leave') {
-            removeRemoteW204(data.id);
-          } else if (data.t === 'chat') {
-            mpPushChat(data.nm, data.txt, data.col);
-          } else if (data.t === 'horn') {
-            audio.playHorn();
+          showToast(isHost ? ('Комната ' + cleanCode + ' создана! Скинь ссылку другу') : ('Подключился к комнате ' + cleanCode + '!'), 2600);
+          mpBroadcast({ t: 'me', p: packMyState() });
+
+          if (mp.pingTimer) clearInterval(mp.pingTimer);
+          mp.pingTimer = setInterval(() => {
+            if (ws.readyState === 1) { try { ws.send(new Uint8Array([0xc0, 0x00])); } catch (e) {} }
+          }, 18000);
+        } else if (pktType === 0x30) {
+          // PUBLISH received!
+          const tLen = (data[off] << 8) | data[off + 1];
+          let pOff = off + 2 + tLen;
+          const qosLvl = (hdr >> 1) & 0x03;
+          if (qosLvl > 0) pOff += 2;
+          if (pOff < end) {
+            try {
+              const msg = JSON.parse(_td.decode(data.subarray(pOff, end)));
+              if (msg && msg.id !== mp.myId) {
+                if (msg.t === 'me' && msg.p) applyRemotePacket(msg.p);
+                else if (msg.t === 'leave') removeRemoteW204(msg.id);
+                else if (msg.t === 'chat') mpPushChat(msg.nm, msg.txt, msg.col);
+                else if (msg.t === 'horn') audio.playHorn();
+              }
+            } catch (e) {}
           }
-        });
-        conn.on('close', () => { showToast('Хост закрыл комнату', 2400); mpDisconnect(); });
-        conn.on('error', () => { showToast('Ошибка соединения с комнатой', 2400); mpDisconnect(); });
+        }
+        off = end;
       }
-    });
+    };
 
-    if (isHost) {
-      peer.on('connection', (conn) => {
-        conn.on('open', () => { mp.conns.set(conn.peer, conn); });
-        conn.on('data', (data) => {
-          if (!data || !data.t) return;
-          if (data.t === 'me' && data.p) {
-            mp.remoteStates.set(conn.peer, data.p);
-            applyRemotePacket(data.p);
-          } else if (data.t === 'chat') {
-            mpPushChat(data.nm, data.txt, data.col);
-            mpBroadcast(data, conn.peer);
-          } else if (data.t === 'horn') {
-            audio.playHorn();
-            mpBroadcast(data, conn.peer);
-          }
-        });
-        conn.on('close', () => {
-          mp.conns.delete(conn.peer);
-          removeRemoteW204(conn.peer);
-          mpBroadcast({ t: 'leave', id: conn.peer });
-        });
-      });
-    }
-
-    peer.on('error', (err) => {
-      const msg = (err && err.type === 'unavailable-id') ? 'Код уже занят, попробуй ещё раз' : 'Не удалось подключиться (' + (err && err.type || 'сеть') + ')';
-      showToast(msg, 2800);
-      mpDisconnect();
-    });
+    ws.onerror = () => { if (!mp.connected) tryNextBroker(); };
+    ws.onclose = () => {
+      if (mp.connected) {
+        showToast('Соединение разорвано', 2200);
+        mpDisconnect();
+      }
+    };
   }
 
   window._mpSendHorn = () => {
@@ -4346,7 +4400,7 @@
     if (!txt || !mp.connected) return;
     mpChatInput.value = '';
     mpPushChat(mp.myName, txt, '#7dd3fc');
-    mpBroadcast({ t: 'chat', nm: mp.myName, txt, col: '#7dd3fc' });
+    mpBroadcast({ t: 'chat', id: mp.myId, nm: mp.myName, txt, col: '#7dd3fc' });
   };
   document.getElementById('mp-btn-send').addEventListener('click', sendChatNow);
   mpChatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChatNow(); });
@@ -4354,16 +4408,9 @@
   let mpUiTick = 0;
   function updateMultiplayer(frameDt, now) {
     if (!mp.connected) return;
-    if (now - mp.lastSendTime > 50) {
+    if (now - mp.lastSendTime > 55) {
       mp.lastSendTime = now;
-      const myPkt = packMyState();
-      if (mp.isHost) {
-        const all = [myPkt];
-        mp.remoteStates.forEach(p => all.push(p));
-        mpBroadcast({ t: 'snap', p: all });
-      } else if (mp.hostConn && mp.hostConn.open) {
-        try { mp.hostConn.send({ t: 'me', p: myPkt }); } catch (e) {}
-      }
+      mpBroadcast({ t: 'me', id: mp.myId, p: packMyState() });
       mpUiTick++;
       if (mpUiTick % 6 === 0) refreshMpPlayersUI();
     }
