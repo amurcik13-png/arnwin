@@ -363,6 +363,14 @@
       <input id="mp-join-code" class="mp-input" type="text" maxlength="6" placeholder="Код (напр. 7K3P)" style="text-transform:uppercase;flex:1">
       <button id="mp-btn-join" class="sm-btn" style="flex:0 0 auto;padding:7px 14px;font-weight:700">Войти</button>
     </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px">
+      <span style="font-size:11px;color:#94a3b8;font-weight:600">Сервер</span>
+      <select id="mp-server-sel" class="mp-input" style="width:auto;padding:4px 8px;font-size:11px">
+        <option value="0">S1 (443 · Основной)</option>
+        <option value="1">S2 (EMQX)</option>
+        <option value="2">S3 (HiveMQ)</option>
+      </select>
+    </div>
   </div>
 
   <div id="mp-room-active" class="panel-sec" style="display:none">
@@ -4761,7 +4769,8 @@
     autoTpDone: false,
     lastTrfRecv: 0,
     brokerIdx: 0,
-    lastHelloTime: 0
+    lastHelloTime: 0,
+    rxCount: 0
   };
   mpNickEl.value = mp.myName;
   matWhitePaint.color.set(mp.myColor);
@@ -4866,7 +4875,12 @@
     const c = rc.lctx;
     c.clearRect(0, 0, 256, 64);
     c.fillStyle = 'rgba(12, 18, 30, 0.78)';
-    c.beginPath(); c.roundRect(12, 8, 232, 46, 12); c.fill();
+    c.beginPath();
+    c.moveTo(24, 8); c.lineTo(232, 8); c.quadraticCurveTo(244, 8, 244, 20);
+    c.lineTo(244, 42); c.quadraticCurveTo(244, 54, 232, 54);
+    c.lineTo(24, 54); c.quadraticCurveTo(12, 54, 12, 42);
+    c.lineTo(12, 20); c.quadraticCurveTo(12, 8, 24, 8);
+    c.closePath(); c.fill();
     c.strokeStyle = 'rgba(56, 189, 248, 0.72)'; c.lineWidth = 2.5; c.stroke();
     c.fillStyle = '#ffffff'; c.font = 'bold 21px sans-serif'; c.textAlign = 'center';
     c.fillText(rc.name, 128, 31);
@@ -4949,10 +4963,11 @@
 
   // Pure-JS Zero-Dependency MQTT 3.1.1 over Secure WebSockets (works on GitHub Pages, 4G/5G, Wi-Fi & behind strict NAT!)
   const MQTT_BROKERS = [
+    'wss://mqtt.eclipseprojects.io/mqtt',
     'wss://broker.emqx.io:8084/mqtt',
-    'wss://broker.hivemq.com:8884/mqtt',
-    'wss://test.mosquitto.org:8081/mqtt'
+    'wss://broker.hivemq.com:8884/mqtt'
   ];
+  const mpServerSel = document.getElementById('mp-server-sel');
   const _te = new TextEncoder(), _td = new TextDecoder();
   function mqttEncodeVarInt(n) {
     const out = [];
@@ -5018,6 +5033,8 @@
     mp.isHost = isHost;
     mp.roomCode = cleanCode;
     mp.brokerIdx = bIdx;
+    mp.rxCount = 0;
+    if (mpServerSel) mpServerSel.value = String(bIdx);
     mp.topic = 'w204alpine/v1/' + cleanCode;
     mp.myId = 'u' + Math.random().toString(36).slice(2, 9);
     mpStatusTag.textContent = 'Сервер ' + (bIdx + 1) + '...';
@@ -5053,8 +5070,8 @@
       ws.send(mqttPacket(0x10, [vh, mqttEncodeStr('w204_' + mp.myId)]));
     };
 
-    ws.onmessage = (ev) => {
-      const data = new Uint8Array(ev.data);
+    const handleMqttBytes = (buf) => {
+      const data = new Uint8Array(buf);
       let off = 0;
       while (off < data.length) {
         const hdr = data[off++];
@@ -5070,7 +5087,8 @@
 
         const pktType = hdr & 0xf0;
         if (pktType === 0x20) {
-          // CONNACK received! Subscribe to room topic & mark connected!
+          const connRc = (off + 1 < end) ? data[off + 1] : 0;
+          if (connRc !== 0) { tryNextBroker(); return; }
           if (mp.connTimeout) { clearTimeout(mp.connTimeout); mp.connTimeout = null; }
           const subHdr = new Uint8Array([0x00, 0x01]);
           const qos = new Uint8Array([0x00]);
@@ -5084,6 +5102,7 @@
           btnOnline.classList.add('active');
           refreshMpPlayersUI();
           showToast(isHost ? ('Комната ' + cleanCode + ' (S' + (bIdx + 1) + ') создана! Скинь ссылку') : ('В комнате ' + cleanCode + ' (S' + (bIdx + 1) + ')!'), 2600);
+          mpBroadcast({ t: 'who', id: mp.myId });
           mpBroadcast({ t: 'me', id: mp.myId, p: packMyState() });
 
           if (mp.pingTimer) clearInterval(mp.pingTimer);
@@ -5091,11 +5110,11 @@
             if (ws.readyState === 1) { try { ws.send(new Uint8Array([0xc0, 0x00])); } catch (e) {} }
           }, 18000);
         } else if (pktType === 0x90) {
-          // SUBACK: подписка подтверждена брокером — рассылаем приветствие и своё состояние
+          const subRc = (off + 2 < end) ? data[off + 2] : 0;
+          if (subRc >= 0x80) { showToast('Сервер отклонил подписку комнаты', 2400); tryNextBroker(); return; }
           mpBroadcast({ t: 'who', id: mp.myId });
           mpBroadcast({ t: 'me', id: mp.myId, p: packMyState() });
         } else if (pktType === 0x30) {
-          // PUBLISH received!
           const tLen = (data[off] << 8) | data[off + 1];
           let pOff = off + 2 + tLen;
           const qosLvl = (hdr >> 1) & 0x03;
@@ -5104,6 +5123,7 @@
             try {
               const msg = JSON.parse(_td.decode(data.subarray(pOff, end)));
               if (msg && msg.id !== mp.myId) {
+                mp.rxCount++;
                 if (msg.t === 'me' && msg.p) applyRemotePacket(msg.p);
                 else if (msg.t === 'who') {
                   mpBroadcast({ t: 'me', id: mp.myId, p: packMyState() });
@@ -5124,11 +5144,15 @@
                 else if (msg.t === 'chat') mpPushChat(msg.nm, msg.txt, msg.col);
                 else if (msg.t === 'horn') audio.playHorn();
               }
-            } catch (e) {}
+            } catch (e) { console.warn('MP parse/apply err:', e); }
           }
         }
         off = end;
       }
+    };
+    ws.onmessage = (ev) => {
+      if (ev.data instanceof ArrayBuffer) handleMqttBytes(ev.data);
+      else if (ev.data && typeof ev.data.arrayBuffer === 'function') ev.data.arrayBuffer().then(handleMqttBytes);
     };
 
     ws.onerror = () => { if (!mp.connected) tryNextBroker(); };
@@ -5148,10 +5172,12 @@
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     let code = '';
     for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
-    mpStartRoom(true, code);
+    const selIdx = mpServerSel ? (parseInt(mpServerSel.value, 10) || 0) : 0;
+    mpStartRoom(true, code, selIdx);
   });
   document.getElementById('mp-btn-join').addEventListener('click', () => {
-    mpStartRoom(false, mpJoinCodeEl.value);
+    const selIdx = mpServerSel ? (parseInt(mpServerSel.value, 10) || 0) : 0;
+    mpStartRoom(false, mpJoinCodeEl.value, selIdx);
   });
   document.getElementById('mp-btn-leave').addEventListener('click', () => {
     mpDisconnect();
