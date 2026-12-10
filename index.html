@@ -366,9 +366,10 @@
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px">
       <span style="font-size:11px;color:#94a3b8;font-weight:600">Сервер</span>
       <select id="mp-server-sel" class="mp-input" style="width:auto;padding:4px 8px;font-size:11px">
-        <option value="0">S1 (EMQX)</option>
-        <option value="1">S2 (HiveMQ)</option>
+        <option value="0">S1 (EMQX · без VPN)</option>
+        <option value="1">S2 (Mosquitto · без VPN)</option>
         <option value="2">S3 (Eclipse 443)</option>
+        <option value="3">S4 (HiveMQ)</option>
       </select>
     </div>
   </div>
@@ -4107,8 +4108,8 @@
         tc.avoidOff *= Math.max(0, 1 - dt * 8);
         tc.z += dir * tc.speed * dt;
         const zErr = tc.netZ - tc.z;
-        if (Math.abs(zErr) > 16) tc.z = tc.netZ;
-        else tc.z += zErr * Math.min(1, dt * 10);
+        if (Math.abs(zErr) > 22) tc.z = tc.netZ;
+        else tc.z += zErr * Math.min(1, dt * 4.5);
         tc.netZ += dir * tc.netSpeed * dt;
       } else {
         tc.avoidOff += (desiredAvoid - tc.avoidOff) * Math.min(1, dt * 4.5);
@@ -4955,7 +4956,10 @@
     }
     if (p.col && p.col !== rc.color) { rc.color = p.col; rc.paintMat.color.set(p.col); }
     if (p.nm && p.nm !== rc.name) { rc.name = p.nm; rc.lastLabelSpd = -1; }
-    rc.tPos.set(p.x, p.y, p.z);
+    const inPos = new THREE.Vector3(p.x, p.y, p.z);
+    const errSq = rc.tPos.distanceToSquared(inPos);
+    if (errSq > 144) rc.tPos.copy(inPos);
+    else rc.tPos.lerp(inPos, 0.52); // мягкое сглаживание джиттера без резких скачков
     rc.vel.set(p.vx || 0, 0, p.vz || 0);
     rc.om = p.om || 0;
     rc.tQuat.set(p.qx, p.qy, p.qz, p.qw);
@@ -4971,8 +4975,9 @@
   // Pure-JS Zero-Dependency MQTT 3.1.1 over Secure WebSockets (works on GitHub Pages, 4G/5G, Wi-Fi & behind strict NAT!)
   const MQTT_BROKERS = [
     'wss://broker.emqx.io:8084/mqtt',
-    'wss://broker.hivemq.com:8884/mqtt',
-    'wss://mqtt.eclipseprojects.io/mqtt'
+    'wss://test.mosquitto.org:8081',
+    'wss://mqtt.eclipseprojects.io/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt'
   ];
   const mpServerSel = document.getElementById('mp-server-sel');
   const _te = new TextEncoder(), _td = new TextDecoder();
@@ -5259,14 +5264,14 @@
   function updateMultiplayer(frameDt, now) {
     if (!mp.connected) return;
     const mySpd = Math.hypot(state.vx, state.vz);
-    const sendInterval = mySpd > 0.8 ? 50 : 280;
+    const sendInterval = mySpd > 0.5 ? 34 : 220;
     if (now - mp.lastSendTime > sendInterval) {
       mp.lastSendTime = now;
       mpBroadcast({ t: 'me', id: mp.myId, p: packMyState() });
       mpUiTick++;
-      if (mpUiTick % 6 === 0) refreshMpPlayersUI();
+      if (mpUiTick % 8 === 0) refreshMpPlayersUI();
     }
-    if (mp.isHost && now - mpLastTrfSend > 95) {
+    if (mp.isHost && now - mpLastTrfSend > 75) {
       mpLastTrfSend = now;
       mpBroadcast({
         t: 'trf',
@@ -5275,17 +5280,28 @@
       });
     }
 
-    const lerpK = 1 - Math.exp(-20 * frameDt);
+    const posLerpK = 1 - Math.exp(-10.5 * frameDt);
+    const rotLerpK = 1 - Math.exp(-12.5 * frameDt);
+    const yawAxis = new THREE.Vector3(0, 1, 0);
+    const yawStepQ = new THREE.Quaternion();
     mp.remoteCars.forEach((rc, pid) => {
-      if (now - rc.lastSeen > 8000) { removeRemoteW204(pid); return; }
-      // Dead-reckoning прогноз позиции по вектору скорости для минимального инпут-лага
+      if (now - rc.lastSeen > 9000) { removeRemoteW204(pid); return; }
+      // Непрерывный прогноз позиции и курса между пакетами (без тиков!)
       rc.tPos.x += rc.vel.x * frameDt;
       rc.tPos.z += rc.vel.z * frameDt;
-      if (rc.pos.distanceToSquared(rc.tPos) > 196) rc.pos.copy(rc.tPos);
-      else rc.pos.lerp(rc.tPos, lerpK);
-      rc.quat.slerp(rc.tQuat, lerpK);
-      rc.steer += (rc.tSteer - rc.steer) * lerpK;
-      rc.wRot += (rc.tWRot - rc.wRot) * lerpK;
+      rc.tPos.y = getTerrainHeight(rc.tPos.x, rc.tPos.z);
+      if (Math.abs(rc.om) > 0.005) {
+        yawStepQ.setFromAxisAngle(yawAxis, rc.om * frameDt);
+        rc.tQuat.premultiply(yawStepQ);
+      }
+      if (rc.pos.distanceToSquared(rc.tPos) > 225) rc.pos.copy(rc.tPos);
+      else rc.pos.lerp(rc.tPos, posLerpK);
+      rc.quat.slerp(rc.tQuat, rotLerpK);
+      rc.steer += (rc.tSteer - rc.steer) * rotLerpK;
+      const spdMs = Math.hypot(rc.vel.x, rc.vel.z);
+      rc.wRot -= (spdMs / 0.33) * frameDt;
+      const wErr = Math.atan2(Math.sin(rc.tWRot - rc.wRot), Math.cos(rc.tWRot - rc.wRot));
+      rc.wRot += wErr * Math.min(1, frameDt * 6);
 
       rc.root.position.copy(rc.pos);
       rc.root.quaternion.copy(rc.quat);
@@ -5345,7 +5361,7 @@
     if (urlRoom) {
       mpJoinCodeEl.value = urlRoom.toUpperCase();
       onlinePanel.classList.add('open');
-      setTimeout(() => mpStartRoom(false, urlRoom, isNaN(urlSrv) ? 0 : Math.max(0, Math.min(2, urlSrv))), 600);
+      setTimeout(() => mpStartRoom(false, urlRoom, isNaN(urlSrv) ? 0 : Math.max(0, Math.min(MQTT_BROKERS.length - 1, urlSrv))), 600);
     } else {
       showToast('Зажми R чтобы завести · 🌐 Онлайн — играть с другом · F — камера', 4600);
     }
