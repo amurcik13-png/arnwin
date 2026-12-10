@@ -4019,31 +4019,35 @@
         }
       }
 
-      // 2. Умная реакция на машину игрока (обгон попутки, уворот и дальний свет на встречке)
-      const pRelX = P.x - getRoadCenterX(P.z);
-      const pFwdZ = -Math.cos(P.h);
-      const pAheadAlong = (tc.z - P.z) * (tc.lane === 1 ? 1 : -1); // > 0 если игрок впереди по ходу движения трафика
-      const pLatGap = Math.abs(pRelX - (tc.xOff + tc.avoidOff));
-
-      if (pAheadAlong > -2.0 && pAheadAlong < 42 && pLatGap < 2.65) {
-        if (tc.lane === 1) {
-          // Попутка: притормаживает и пытается обогнать по встречной, если игрок едет медленнее
-          const pFwdSpd = Math.max(0, -S.u * pFwdZ);
-          if (pFwdSpd < tc.baseSpeed - 2.5) wantOvertake = true;
-          if (pAheadAlong < 24) {
-            targetSpd = Math.min(targetSpd, pFwdSpd * 0.92);
-            if (tc.speed > pFwdSpd + 1.5 || pAheadAlong < 12) braking = true;
-            if (pAheadAlong < 14) desiredAvoid = (pRelX > tc.xOff ? -0.95 : 0.95);
-          }
-        } else {
-          // Встречная полоса: моргает дальним светом, тормозит и уворачивается к обочине!
-          tc.flashTimer = 0.45;
-          desiredAvoid = -1.15;
-          if (pAheadAlong < 30) {
-            targetSpd = Math.min(targetSpd, 6.0);
-            braking = true;
+      // 2. Реакция на всех игроков (хост + удалённые игроки в онлайне)
+      let pRelX = P.x - getRoadCenterX(P.z);
+      const checkPlayerReact = (px, pz, pFwdSpdVal) => {
+        const relX = px - getRoadCenterX(pz);
+        const aheadAlong = (tc.z - pz) * (tc.lane === 1 ? 1 : -1) - tc.len * 0.5 - 2.2;
+        const latGap = Math.abs((tc.xOff + tc.avoidOff) - relX);
+        if (aheadAlong > -2.0 && aheadAlong < 46 && latGap < 2.6) {
+          if (tc.lane === 1) {
+            if (pFwdSpdVal < tc.baseSpeed - 2.5) wantOvertake = true;
+            if (aheadAlong < 24) {
+              targetSpd = Math.min(targetSpd, pFwdSpdVal * 0.92);
+              if (tc.speed > pFwdSpdVal + 1.5 || aheadAlong < 12) braking = true;
+              if (aheadAlong < 14) desiredAvoid = (relX > tc.xOff ? -0.95 : 0.95);
+            }
+          } else {
+            tc.flashTimer = 0.45;
+            desiredAvoid = -1.15;
+            if (aheadAlong < 30) {
+              targetSpd = Math.min(targetSpd, 6.0);
+              braking = true;
+            }
           }
         }
+      };
+      checkPlayerReact(P.x, P.z, Math.max(0, -S.u * (-Math.cos(P.h))));
+      if (typeof mp !== 'undefined' && mp.connected) {
+        mp.remoteCars.forEach(rc => {
+          checkPlayerReact(rc.pos.x, rc.pos.z, Math.max(0, -rc.vel.z));
+        });
       }
 
       // 3. Логика безопасного обгона для попутного трафика
@@ -4081,16 +4085,18 @@
         tc.targetXOff = tc.lane * 3.15;
       }
 
-      if (typeof mp !== 'undefined' && mp.connected && !mp.isHost && tc.netValid) {
+      const guestSynced = (typeof mp !== 'undefined' && mp.connected && !mp.isHost && tc.netValid && (performance.now() - mp.lastTrfRecv < 2500));
+      if (guestSynced) {
         tc.overtaking = !!tc.netOvertake;
         tc.crashTimer = tc.netCrash ? 1.5 : 0;
-        tc.speed += (tc.netSpeed - tc.speed) * Math.min(1, dt * 10);
-        tc.xOff += (tc.netXOff - tc.xOff) * Math.min(1, dt * 10);
-        tc.avoidOff *= Math.max(0, 1 - dt * 6);
+        if (tc.netFlash) tc.flashTimer = 0.25;
+        tc.speed += (tc.netSpeed - tc.speed) * Math.min(1, dt * 12);
+        tc.xOff += (tc.netXOff - tc.xOff) * Math.min(1, dt * 12);
+        tc.avoidOff *= Math.max(0, 1 - dt * 8);
         tc.z += dir * tc.speed * dt;
         const zErr = tc.netZ - tc.z;
-        if (Math.abs(zErr) > 18) tc.z = tc.netZ;
-        else tc.z += zErr * Math.min(1, dt * 7);
+        if (Math.abs(zErr) > 16) tc.z = tc.netZ;
+        else tc.z += zErr * Math.min(1, dt * 10);
         tc.netZ += dir * tc.netSpeed * dt;
       } else {
         tc.avoidOff += (desiredAvoid - tc.avoidOff) * Math.min(1, dt * 4.5);
@@ -4098,25 +4104,32 @@
         const accelRate = braking ? 5.8 : 2.8;
         tc.speed += (targetSpd - tc.speed) * Math.min(1, dt * accelRate);
         tc.z += dir * tc.speed * dt;
-      }
 
-      // Телепортация уехавшего трафика без наложений
-      if (tc.z - P.z > 200 || P.z - tc.z > 280) {
-        let newZ = (tc.z - P.z > 200) ? (P.z - 255 - Math.random() * 65) : (P.z + 185 + Math.random() * 55);
-        for (let t = 0; t < 4; t++) {
-          let overlap = false;
-          for (let j = 0; j < trafficCars.length; j++) {
-            if (i !== j && trafficCars[j].lane === tc.lane && Math.abs(trafficCars[j].z - newZ) < 32) { overlap = true; break; }
-          }
-          if (!overlap) break;
-          newZ -= 36;
+        // Телепортация уехавшего трафика без наложений (с учётом всех игроков в онлайне!)
+        let minPZ = P.z, maxPZ = P.z;
+        if (typeof mp !== 'undefined' && mp.connected) {
+          mp.remoteCars.forEach(rc => {
+            if (rc.pos.z < minPZ) minPZ = rc.pos.z;
+            if (rc.pos.z > maxPZ) maxPZ = rc.pos.z;
+          });
         }
-        tc.z = newZ;
-        tc.overtaking = false;
-        tc.xOff = tc.lane * 3.15;
-        tc.avoidOff = 0;
-        tc.crashTimer = 0;
-        tc.speed = tc.baseSpeed;
+        if (tc.z - maxPZ > 210 || minPZ - tc.z > 270) {
+          let newZ = (tc.z - maxPZ > 210) ? (minPZ - 245 - Math.random() * 65) : (maxPZ + 185 + Math.random() * 55);
+          for (let t = 0; t < 4; t++) {
+            let overlap = false;
+            for (let j = 0; j < trafficCars.length; j++) {
+              if (i !== j && trafficCars[j].lane === tc.lane && Math.abs(trafficCars[j].z - newZ) < 32) { overlap = true; break; }
+            }
+            if (!overlap) break;
+            newZ -= 36;
+          }
+          tc.z = newZ;
+          tc.overtaking = false;
+          tc.xOff = tc.lane * 3.15;
+          tc.avoidOff = 0;
+          tc.crashTimer = 0;
+          tc.speed = tc.baseSpeed;
+        }
       }
 
       const effXOff = tc.xOff + tc.avoidOff;
@@ -4171,6 +4184,9 @@
           S.om += clp(lever * imp * 0.18, -3.8, 3.8);
           tc.speed *= 0.35;
           tc.crashTimer = 2.4;
+          if (typeof mp !== 'undefined' && mp.connected && !mp.isHost) {
+            mpBroadcast({ t: 'trf_hit', id: mp.myId, idx: i, spd: +tc.speed.toFixed(1) });
+          }
           if (imp > 3.2) {
             audio.playCrash(Math.min(1, imp / 22));
             state.crumpleDamage = Math.min(1.0, state.crumpleDamage + (imp - 3.2) * 0.028);
@@ -4737,7 +4753,9 @@
     conns: new Map(),
     remoteStates: new Map(),
     remoteCars: new Map(),
-    lastSendTime: 0
+    lastSendTime: 0,
+    autoTpDone: false,
+    lastTrfRecv: 0
   };
   mpNickEl.value = mp.myName;
   matWhitePaint.color.set(mp.myColor);
@@ -4898,8 +4916,15 @@
       rc = createRemoteW204(p.id, p.nm, p.col);
       rc.pos.set(p.x, p.y, p.z);
       rc.quat.set(p.qx, p.qy, p.qz, p.qw);
+      rc.tPos.set(p.x, p.y, p.z);
+      rc.tQuat.set(p.qx, p.qy, p.qz, p.qw);
       mpPushChat('Система', (p.nm || 'Игрок') + ' зашёл в комнату', '#4ade80');
       refreshMpPlayersUI();
+      if (!mp.isHost && !mp.autoTpDone && Math.hypot(P.x - p.x, P.z - p.z) > 90) {
+        mp.autoTpDone = true;
+        teleportToPeer(rc, true);
+        showToast('Синхронизация с ' + rc.name + ' — вы на одной полосе!', 2400);
+      }
     }
     if (p.col && p.col !== rc.color) { rc.color = p.col; rc.paintMat.color.set(p.col); }
     if (p.nm && p.nm !== rc.name) { rc.name = p.nm; rc.lastLabelSpd = -1; }
@@ -4965,6 +4990,8 @@
     if (mp.ws) { try { mp.ws.onclose = null; mp.ws.onerror = null; mp.ws.close(); } catch (e) {} mp.ws = null; }
     Array.from(mp.remoteCars.keys()).forEach(removeRemoteW204);
     mp.connected = false; mp.isHost = false; mp.roomCode = ''; mp.topic = '';
+    mp.autoTpDone = false; mp.lastTrfRecv = 0;
+    for (let i = 0; i < trafficCars.length; i++) trafficCars[i].netValid = false;
     mpLobbyControls.style.display = 'flex';
     mpRoomActive.style.display = 'none';
     mpStatusTag.textContent = 'Оффлайн'; mpStatusTag.style.color = '#94a3b8';
@@ -5068,11 +5095,16 @@
               if (msg && msg.id !== mp.myId) {
                 if (msg.t === 'me' && msg.p) applyRemotePacket(msg.p);
                 else if (msg.t === 'trf' && !mp.isHost && Array.isArray(msg.d)) {
+                  mp.lastTrfRecv = performance.now();
                   for (let k = 0; k < msg.d.length && k < trafficCars.length; k++) {
                     const arr = msg.d[k], tc = trafficCars[k];
                     tc.netZ = arr[0]; tc.netXOff = arr[1]; tc.netSpeed = arr[2];
-                    tc.netOvertake = arr[3]; tc.netCrash = arr[4]; tc.netValid = true;
+                    tc.netOvertake = arr[3]; tc.netCrash = arr[4]; tc.netFlash = arr[5] || 0; tc.netValid = true;
                   }
+                }
+                else if (msg.t === 'trf_hit' && mp.isHost && typeof msg.idx === 'number') {
+                  const tc = trafficCars[msg.idx];
+                  if (tc) { tc.speed = Math.min(tc.speed, msg.spd || 2); tc.crashTimer = 2.4; }
                 }
                 else if (msg.t === 'leave') removeRemoteW204(msg.id);
                 else if (msg.t === 'chat') mpPushChat(msg.nm, msg.txt, msg.col);
@@ -5123,19 +5155,31 @@
     audio.resume(); audio.playHorn();
     if (mp.connected) mpBroadcast({ t: 'horn', id: mp.myId });
   });
+  function teleportToPeer(rc, silent) {
+    if (!rc) return;
+    const fFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(rc.quat);
+    const fRight = new THREE.Vector3(1, 0, 0).applyQuaternion(rc.quat);
+    const tx = rc.pos.x + fRight.x * 3.2 - fFwd.x * 4.2;
+    const tz = rc.pos.z + fRight.z * 3.2 - fFwd.z * 4.2;
+    const ty = getTerrainHeight(tx, tz);
+    P.x = tx;
+    P.z = tz;
+    P.h = Math.atan2(-fFwd.x, -fFwd.z);
+    const rSpd = Math.hypot(rc.vel.x, rc.vel.z);
+    S.u = Math.min(rSpd, 28); S.v = 0; S.om = 0; S.zv = 0; S.piv = 0; S.rov = 0; S.zb = ty; S.ax = 0; S.ay = 0;
+    st = 0; w = 0; wv = 0;
+    initWheels();
+    for (let i = 0; i < 4; i++) { WS[i] = S.u / R_; WROT[i] = 0; SYL[i] = 0; NN[i] = N0[i]; CC[i] = C0[i]; }
+    state.pos.set(tx, ty, tz); state.vel.set(fFwd.x * S.u, 0, fFwd.z * S.u);
+    state.quat.copy(rc.quat);
+    state.x = tx; state.y = ty; state.z = tz; state.heading = P.h; state.tpYawSmooth = P.h;
+    state.vx = fFwd.x * S.u; state.vy = 0; state.vz = fFwd.z * S.u;
+    if (!silent) showToast('Телепорт к ' + rc.name + '!', 1800);
+  }
   document.getElementById('mp-btn-tp').addEventListener('click', () => {
     const first = mp.remoteCars.values().next().value;
     if (!first) { showToast('Пока нет друзей в комнате', 1800); return; }
-    const fFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(first.quat);
-    const fRight = new THREE.Vector3(1, 0, 0).applyQuaternion(first.quat);
-    const tx = first.pos.x + fRight.x * 3.4 - fFwd.x * 2.5;
-    const tz = first.pos.z + fRight.z * 3.4 - fFwd.z * 2.5;
-    const ty = getTerrainHeight(tx, tz) + 0.14;
-    state.pos.set(tx, ty, tz); state.vel.set(0, 0, 0); state.angVel.set(0, 0, 0);
-    state.quat.copy(first.quat);
-    state.x = tx; state.y = ty; state.z = tz; state.vx = 0; state.vy = 0; state.vz = 0;
-    wheelStates.forEach(w => { w.omega = 0; w.slipRatio = 0; w.slipAngle = 0; });
-    showToast('Телепорт к ' + first.name + '!', 1800);
+    teleportToPeer(first, false);
   });
   const sendChatNow = () => {
     const txt = mpChatInput.value.trim();
@@ -5156,12 +5200,12 @@
       mpUiTick++;
       if (mpUiTick % 10 === 0) refreshMpPlayersUI();
     }
-    if (mp.isHost && now - mpLastTrfSend > 110) {
+    if (mp.isHost && now - mpLastTrfSend > 55) {
       mpLastTrfSend = now;
       mpBroadcast({
         t: 'trf',
         id: mp.myId,
-        d: trafficCars.map(tc => [+tc.z.toFixed(1), +tc.xOff.toFixed(2), +tc.speed.toFixed(1), tc.overtaking ? 1 : 0, tc.crashTimer > 0 ? 1 : 0])
+        d: trafficCars.map(tc => [+tc.z.toFixed(1), +(tc.xOff + tc.avoidOff).toFixed(2), +tc.speed.toFixed(1), tc.overtaking ? 1 : 0, tc.crashTimer > 0 ? 1 : 0, tc.flashTimer > 0 ? 1 : 0])
       });
     }
 
