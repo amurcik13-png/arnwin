@@ -4840,10 +4840,10 @@
       RL: createAMGWheel(false),
       RR: createAMGWheel(true)
     };
-    rw.FL.group.position.set(-HALF_TRACK, 0.34, -1.38);
-    rw.FR.group.position.set( HALF_TRACK, 0.34, -1.38);
-    rw.RL.group.position.set(-HALF_TRACK, 0.34,  1.38);
-    rw.RR.group.position.set( HALF_TRACK, 0.34,  1.38);
+    rw.FL.group.position.set(-0.79, 0.34, -1.38);
+    rw.FR.group.position.set( 0.79, 0.34, -1.38);
+    rw.RL.group.position.set(-0.79, 0.34,  1.38);
+    rw.RR.group.position.set( 0.79, 0.34,  1.38);
     Object.values(rw).forEach(w => root.add(w.group));
 
     const lc = document.createElement('canvas'); lc.width = 256; lc.height = 64;
