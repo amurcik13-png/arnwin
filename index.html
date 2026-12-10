@@ -366,9 +366,9 @@
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px">
       <span style="font-size:11px;color:#94a3b8;font-weight:600">Сервер</span>
       <select id="mp-server-sel" class="mp-input" style="width:auto;padding:4px 8px;font-size:11px">
-        <option value="0">S1 (443 · Основной)</option>
-        <option value="1">S2 (EMQX)</option>
-        <option value="2">S3 (HiveMQ)</option>
+        <option value="0">S1 (EMQX)</option>
+        <option value="1">S2 (HiveMQ)</option>
+        <option value="2">S3 (Eclipse 443)</option>
       </select>
     </div>
   </div>
@@ -4770,7 +4770,10 @@
     lastTrfRecv: 0,
     brokerIdx: 0,
     lastHelloTime: 0,
-    rxCount: 0
+    rxCount: 0,
+    txCount: 0,
+    echoOk: false,
+    echoTimer: null
   };
   mpNickEl.value = mp.myName;
   matWhitePaint.color.set(mp.myColor);
@@ -4912,6 +4915,10 @@
     };
     addRow(mp.myName, mp.myColor, Math.hypot(state.vx, state.vz) * 3.6, true);
     mp.remoteCars.forEach(rc => addRow(rc.name, rc.color, rc.spd, false));
+    const diag = document.createElement('div');
+    diag.style.cssText = 'font-size:10px;color:#64748b;margin-top:4px;display:flex;justify-content:space-between;';
+    diag.textContent = 'S' + ((mp.brokerIdx || 0) + 1) + ' · Эхо: ' + (mp.echoOk ? 'ОК ✓' : '...') + ' · Tx:' + mp.txCount + ' Rx:' + mp.rxCount;
+    mpPlayersListEl.appendChild(diag);
   }
 
   function packMyState() {
@@ -4963,9 +4970,9 @@
 
   // Pure-JS Zero-Dependency MQTT 3.1.1 over Secure WebSockets (works on GitHub Pages, 4G/5G, Wi-Fi & behind strict NAT!)
   const MQTT_BROKERS = [
-    'wss://mqtt.eclipseprojects.io/mqtt',
     'wss://broker.emqx.io:8084/mqtt',
-    'wss://broker.hivemq.com:8884/mqtt'
+    'wss://broker.hivemq.com:8884/mqtt',
+    'wss://mqtt.eclipseprojects.io/mqtt'
   ];
   const mpServerSel = document.getElementById('mp-server-sel');
   const _te = new TextEncoder(), _td = new TextDecoder();
@@ -4999,12 +5006,15 @@
       const payload = _te.encode(JSON.stringify(msg));
       const pkt = mqttPacket(0x30, [mqttEncodeStr(mp.topic), payload]);
       mp.ws.send(pkt);
-    } catch (e) {}
+      mp.txCount++;
+    } catch (e) { console.warn("MP send err:", e); }
   }
 
   function mpDisconnect() {
     if (mp.pingTimer) { clearInterval(mp.pingTimer); mp.pingTimer = null; }
     if (mp.connTimeout) { clearTimeout(mp.connTimeout); mp.connTimeout = null; }
+    if (mp.echoTimer) { clearTimeout(mp.echoTimer); mp.echoTimer = null; }
+    mp.echoOk = false; mp.txCount = 0; mp.rxCount = 0;
     if (mp.connected && mp.ws && mp.ws.readyState === 1) {
       mpBroadcast({ t: 'leave', id: mp.myId });
     }
@@ -5102,6 +5112,16 @@
           btnOnline.classList.add('active');
           refreshMpPlayersUI();
           showToast(isHost ? ('Комната ' + cleanCode + ' (S' + (bIdx + 1) + ') создана! Скинь ссылку') : ('В комнате ' + cleanCode + ' (S' + (bIdx + 1) + ')!'), 2600);
+          mp.echoOk = false;
+          if (mp.echoTimer) clearTimeout(mp.echoTimer);
+          mp.echoTimer = setTimeout(() => {
+            if (mp.connected && !mp.echoOk) {
+              mpPushChat('Система', 'S' + (bIdx + 1) + ' не возвращает пакеты — переключаю сервер...', '#fbbf24');
+              mp.connected = false;
+              tryNextBroker();
+            }
+          }, 3000);
+          mpBroadcast({ t: 'echo', id: mp.myId });
           mpBroadcast({ t: 'who', id: mp.myId });
           mpBroadcast({ t: 'me', id: mp.myId, p: packMyState() });
 
@@ -5122,7 +5142,11 @@
           if (pOff < end) {
             try {
               const msg = JSON.parse(_td.decode(data.subarray(pOff, end)));
-              if (msg && msg.id !== mp.myId) {
+              if (msg && msg.t === 'echo' && msg.id === mp.myId) {
+                mp.echoOk = true;
+                if (mp.echoTimer) { clearTimeout(mp.echoTimer); mp.echoTimer = null; }
+                refreshMpPlayersUI();
+              } else if (msg && msg.id !== mp.myId) {
                 mp.rxCount++;
                 if (msg.t === 'me' && msg.p) applyRemotePacket(msg.p);
                 else if (msg.t === 'who') {
@@ -5144,7 +5168,7 @@
                 else if (msg.t === 'chat') mpPushChat(msg.nm, msg.txt, msg.col);
                 else if (msg.t === 'horn') audio.playHorn();
               }
-            } catch (e) { console.warn('MP parse/apply err:', e); }
+            } catch (e) { console.warn("MP parse/apply err:", e); mpPushChat("Ошибка", e.message || String(e), "#f87171"); }
           }
         }
         off = end;
