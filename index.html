@@ -1129,9 +1129,43 @@
       } catch (e) {}
     },
     playCrash(intensity) {
-      if (!this.enabled || !this.started || !this.ctx) return;
-      this.playClick(68, 0.28, Math.min(0.32, 0.12 + intensity * 0.18));
-      setTimeout(() => this.playClick(130, 0.14, Math.min(0.22, intensity * 0.14)), 25);
+      if (!this.enabled) return;
+      if (!this.started) this.init();
+      if (!this.ctx) return;
+      try {
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        const now = this.ctx.currentTime;
+        const k = Math.max(0.25, Math.min(1.0, intensity || 0.5));
+        const osc = this.ctx.createOscillator();
+        const gOsc = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(105 + k * 35, now);
+        osc.frequency.exponentialRampToValueAtTime(26, now + 0.26);
+        gOsc.gain.setValueAtTime(0.45 + k * 0.45, now);
+        gOsc.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+        osc.connect(gOsc); gOsc.connect(this.ctx.destination);
+        osc.start(now); osc.stop(now + 0.32);
+
+        const sr = this.ctx.sampleRate;
+        const len = Math.floor(sr * (0.28 + k * 0.18));
+        const buf = this.ctx.createBuffer(1, len, sr);
+        const ch = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          const env = Math.pow(1 - i / len, 1.4);
+          ch[i] = (Math.random() * 2 - 1) * env;
+        }
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(680 + k * 520, now);
+        bp.Q.value = 0.85;
+        const gN = this.ctx.createGain();
+        gN.gain.setValueAtTime(0.42 + k * 0.52, now);
+        gN.gain.exponentialRampToValueAtTime(0.001, now + 0.32 + k * 0.14);
+        src.connect(bp); bp.connect(gN); gN.connect(this.ctx.destination);
+        src.start(now);
+      } catch (e) {}
     },
     playShift() {
       this.playClick(145, 0.065, 0.12);
@@ -3022,15 +3056,18 @@
     const hitW204Z = clp(dx * fx + dz * fz, -2.28, 2.28);
     const pushX = clp(impVecX * lx + impVecZ * lz, -1, 1);
     const pushZ = clp(impVecX * fx + impVecZ * fz, -1, 1);
-    const radius = 0.58 + Math.min(1.15, imp * 0.055);
-    const strength = Math.min(0.42, (imp - 2.8) * 0.017);
+    const radius = 0.72 + Math.min(1.25, imp * 0.058);
+    const strength = Math.min(0.38, (imp - 2.4) * 0.016);
 
     const _tmpHitW = new THREE.Vector3(), _tmpPushW = new THREE.Vector3(), _tmpOrigW = new THREE.Vector3(), _tmpScale = new THREE.Vector3();
     for (let mIdx = 0; mIdx < deformableMeshes.length; mIdx++) {
       const mesh = deformableMeshes[mIdx];
+      const mats = mesh.material ? (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) : [];
+      if (mats.some(m => m && m.transparent && m.opacity < 0.5)) continue; // Стёкла не мнём в шипы
       const posAttr = mesh.geometry.attributes.position;
       const arr = posAttr.array;
-      let hx = hitW204X, hz = hitW204Z, pxL = pushX, pzL = pushZ, radL = radius, strL = strength, minY = 0.16;
+      const origArr = mesh.geometry.userData.origPos;
+      let hx = hitW204X, hz = hitW204Z, pxL = pushX, pzL = pushZ, radL = radius, strL = strength, minY = 0.16, maxDisp = 0.44;
       if (mesh.userData.isCustomDeformable) {
         mesh.updateWorldMatrix(true, false);
         mesh.getWorldScale(_tmpScale);
@@ -3045,18 +3082,38 @@
         pxL = _tmpPushW.x; pzL = _tmpPushW.z;
         radL = radius * invS;
         strL = strength * invS;
+        maxDisp = 0.44 * invS;
         minY = -999;
       }
+      // Перпендикуляр к удару для естественного вспучивания металла по краям вмятины
+      const perpX = -pzL, perpZ = pxL;
       let changed = false;
       for (let i = 0; i < arr.length; i += 3) {
         const vx = arr[i], vy = arr[i + 1], vz = arr[i + 2];
-        const d = Math.hypot(vx - hx, vz - hz);
+        const dxV = vx - hx, dzV = vz - hz;
+        const d = Math.hypot(dxV, dzV);
         if (d < radL) {
-          const fall = Math.pow(1 - d / radL, 1.65);
-          const crinkle = Math.sin(vx * 27 + vz * 34 + vy * 21) * 0.042 * fall * strL * 4.5;
-          arr[i]     = vx + (pxL * strL * fall) + crinkle;
-          arr[i + 1] = Math.max(minY, vy + fall * strL * (vy > 0.62 ? 0.34 : 0.12) + Math.abs(crinkle) * 0.35);
-          arr[i + 2] = vz + (pzL * strL * fall) + crinkle * 0.7;
+          const u = d / radL;
+          // Гладкая C1 колоколообразная форма вмятины без рваных шипов
+          const fall = 0.5 * (1 + Math.cos(Math.PI * u));
+          // Лёгкая складка листа металла вдоль зоны сжатия
+          const fold = Math.sin(u * Math.PI * 2.0) * 0.12 * strL * fall;
+          const latDot = (dxV * perpX + dzV * perpZ) / Math.max(radL, 0.01);
+          const bulge = latDot * Math.sin(u * Math.PI) * strL * 0.24;
+          let nxV = vx + pxL * strL * fall + perpX * bulge + pxL * fold;
+          let nyV = Math.max(minY, vy + fall * strL * 0.22 + Math.sin(u * Math.PI) * strL * 0.10);
+          let nzV = vz + pzL * strL * fall + perpZ * bulge + pzL * fold;
+          if (origArr) {
+            const ox = origArr[i], oy = origArr[i + 1], oz = origArr[i + 2];
+            const dTot = Math.hypot(nxV - ox, nyV - oy, nzV - oz);
+            if (dTot > maxDisp) {
+              const sc = maxDisp / dTot;
+              nxV = ox + (nxV - ox) * sc;
+              nyV = oy + (nyV - oy) * sc;
+              nzV = oz + (nzV - oz) * sc;
+            }
+          }
+          arr[i] = nxV; arr[i + 1] = nyV; arr[i + 2] = nzV;
           changed = true;
         }
       }
@@ -3712,10 +3769,11 @@
     let Mesc = 0;
     if (AID.esc && nc > 2 && Math.abs(S.u) > 10 && !CTL.hand && !E.rev) {
       const omd = S.u * tn / V.L, omt = sgn(omd) * Math.min(Math.abs(omd), muF * G / Math.max(Math.abs(S.u), 5)), er = S.om - omt;
-      const escThresh = th > 0.45 ? 0.24 : 0.09; // Спорт-режим: даёт поставить машину боком под газом, но ловит разворот
-      if (Math.abs(er) > escThresh) {
+      const driftingActive = th > 0.20 && Math.abs(bt) > 0.10;
+      const escThresh = driftingActive ? 1.45 : (th > 0.35 ? 0.32 : 0.12);
+      if (!driftingActive && Math.abs(er) > escThresh) {
         state.espActive = true;
-        Mesc = -clp((er - sgn(er) * escThresh) * V.Iz * (th > 0.45 ? 2.1 : 3.0), -3400, 3400) * (0.5 + 0.5 * clp((muF - 0.5) / 0.5, 0, 1));
+        Mesc = -clp((er - sgn(er) * escThresh) * V.Iz * (th > 0.35 ? 1.6 : 2.6), -3000, 3000) * (0.5 + 0.5 * clp((muF - 0.5) / 0.5, 0, 1));
       }
     }
     const inDrift = Math.abs(bt) > 0.09;
@@ -3795,13 +3853,13 @@
     const hold = keys['KeyA'] || keys['ArrowLeft'] || touchHold.left || keys['KeyD'] || keys['ArrowRight'] || touchHold.right || wheelDragging || CTL.keep;
     const bta = Math.atan2(S.v, Math.max(Math.abs(S.u), 3));
     const act = (!hold && S.u > 6 && AID.steer) ? clp((Math.abs(bta) - 0.08) * 6, 0, 1) : 0;
-    const targetDriftW = -clp(bta * 1.35, -0.82, 0.82) * LOCK;
+    const targetDriftW = -clp(bta * 1.05, -0.78, 0.78) * LOCK;
     const rollCenter = clp((Math.abs(S.u) - 1.2) / 3.0, 0, 1);
-    const inSlide = Math.abs(bta) > 0.15 && S.u > 3.5;
-    const casterScale = inSlide ? 1.85 : 0.75;
+    const inSlide = Math.abs(bta) > 0.12 && S.u > 3.2;
+    const casterScale = inSlide ? 1.55 : 0.75;
     const centerSpring = inSlide ? 0.0 : (9 + 0.35 * Math.abs(S.u)) * clp((Math.abs(S.u) - 1.2) / 6, 0, 1);
-    const handPull = hold ? (-st * LOCK - w) * 145 : ((act > 0.15 || inSlide) ? 0 : (-st * LOCK - w) * (4.5 * rollCenter));
-    wv += (handPull - wv * (hold ? 22 : (inSlide ? 5.8 : 16)) + (S.mzf * casterScale / RATIO / 0.07) * rollCenter - w * (1 - act * 0.85) * centerSpring + act * (targetDriftW - w) * 95) * dt;
+    const handPull = hold ? (-st * LOCK - w) * 145 : ((act > 0.12 || inSlide) ? 0 : (-st * LOCK - w) * (4.5 * rollCenter));
+    wv += (handPull - wv * (hold ? 22 : (inSlide ? 6.5 : 16)) + (S.mzf * casterScale / RATIO / 0.07) * rollCenter - w * (1 - act * 0.92) * centerSpring + act * (targetDriftW - w) * 28) * dt;
     if (!hold && rollCenter <= 0) wv *= Math.exp(-35 * dt);
     wv = clp(wv, -16, 16);
     w = clp(w + wv * dt, -LOCK, LOCK);
@@ -4054,18 +4112,28 @@
       topBar.position.set(0, 1.52, 0.90); g.add(topBar);
     }
 
-    // 4 детализированных колеса с дисками и тормозами
+    const bodyGrp = new THREE.Group();
+    while (g.children.length > 0) bodyGrp.add(g.children[0]);
+    g.add(bodyGrp);
+
+    // 4 детализированных колеса с поворотными кулаками на передней оси
     const wheels = [];
+    const wheelPivots = [];
     const wx = w * 0.46;
-    for (let [px, pz] of [[-wx, wbF], [wx, wbF], [-wx, wbR], [wx, wbR]]) {
+    const wheelCoords = [[-wx, wbF], [wx, wbF], [-wx, wbR], [wx, wbR]];
+    for (let wi = 0; wi < 4; wi++) {
+      const [px, pz] = wheelCoords[wi];
+      const pivot = new THREE.Group();
+      pivot.position.set(px, wr, pz);
       const wg = createDetailedTrafficWheel(wr, ww, kind === 'pickup' || kind === 'suv');
-      wg.position.set(px, wr, pz);
-      g.add(wg);
+      pivot.add(wg);
+      g.add(pivot);
+      wheelPivots.push(pivot);
       wheels.push(wg);
     }
 
     scene.add(g);
-    return { mesh: g, wheels, headMat, tailMat, blinkLMat, blinkRMat, len, w, wr };
+    return { mesh: g, bodyGrp, wheels, wheelPivots, headMat, tailMat, blinkLMat, blinkRMat, len, w, wr };
   }
 
   const TRAFFIC_COLORS = [0xdc2626, 0x1d4ed8, 0xf8fafc, 0x18181b, 0xd97706, 0x0f766e, 0x64748b, 0x7c2d12, 0x3b0764, 0x047857];
@@ -4080,6 +4148,7 @@
     const baseSpd = 18.5 + (i % 4) * 3.6; // 67–105 км/ч
     trafficCars.push({
       ...model,
+      kind,
       lane,
       z: zInit,
       xOff: lane * 3.15,
@@ -4088,6 +4157,12 @@
       speed: baseSpd,
       baseSpeed: baseSpd,
       wheelRot: 0,
+      prevEffXOff: lane * 3.15,
+      prevSpeed: baseSpd,
+      smoothYaw: lane === 1 ? 0 : Math.PI,
+      steerAng: 0,
+      suspPitch: 0,
+      suspRoll: 0,
       overtaking: false,
       flashTimer: 0,
       crashTimer: 0
@@ -4238,10 +4313,21 @@
         else tc.z += zErr * Math.min(1, dt * 4.5);
         tc.netZ += dir * tc.netSpeed * dt;
       } else {
-        tc.avoidOff += (desiredAvoid - tc.avoidOff) * Math.min(1, dt * 4.5);
-        tc.xOff += (tc.targetXOff - tc.xOff) * Math.min(1, dt * 3.2);
-        const accelRate = braking ? 5.8 : 2.8;
-        tc.speed += (targetSpd - tc.speed) * Math.min(1, dt * accelRate);
+        // Плавное перестроение (~1.6 м/с поперёк) без резких рывков
+        const maxAvoidStep = 1.6 * dt;
+        tc.avoidOff += clp(desiredAvoid - tc.avoidOff, -maxAvoidStep, maxAvoidStep);
+        const maxLaneStep = 1.85 * dt;
+        tc.xOff += clp(tc.targetXOff - tc.xOff, -maxLaneStep, maxLaneStep);
+
+        // Реалистичная динамика ~150 л.с.: разгон 0-100 за ~10 сек (~2.1–2.9 м/с²), торможение ~7 м/с²
+        const spdDiff = targetSpd - tc.speed;
+        if (spdDiff >= 0) {
+          const hpAccel = (tc.kind === 'coupe' ? 2.95 : (tc.kind === 'sedan' ? 2.55 : 2.15)) * (1 - clp(tc.speed / 44, 0, 0.58));
+          tc.speed += Math.min(spdDiff, hpAccel * dt);
+        } else {
+          const decel = braking ? 7.2 : 2.2;
+          tc.speed += Math.max(spdDiff, -decel * dt);
+        }
         tc.z += dir * tc.speed * dt;
 
         // Телепортация уехавшего трафика без наложений (с учётом всех игроков в онлайне!)
@@ -4272,13 +4358,38 @@
       }
 
       const effXOff = tc.xOff + tc.avoidOff;
+      const latVel = (effXOff - tc.prevEffXOff) / Math.max(dt, 0.005);
+      tc.prevEffXOff = effXOff;
+      const lonAccel = (tc.speed - tc.prevSpeed) / Math.max(dt, 0.005);
+      tc.prevSpeed = tc.speed;
+
       const cx = getRoadCenterX(tc.z) + effXOff;
       const cy = getRoadHeight(tc.z);
-      const dzS = 2.2;
+      const dzS = 2.4;
       const cx2 = getRoadCenterX(tc.z + dir * dzS) + effXOff;
       const cy2 = getRoadHeight(tc.z + dir * dzS);
-      const yaw = Math.atan2(-(cx2 - cx), -(dir * dzS));
+      const cx3 = getRoadCenterX(tc.z + dir * 10.0) + effXOff;
+      const roadYaw = Math.atan2(-(cx2 - cx), -(dir * dzS));
+      const laneYawOff = Math.atan2(-latVel, Math.max(5.0, tc.speed));
+      const targetYaw = roadYaw + laneYawOff;
+      const dyaw = angleDiff(targetYaw, tc.smoothYaw);
+      tc.smoothYaw += dyaw * Math.min(1, dt * 5.2);
+      const yaw = tc.smoothYaw;
       const pitch = Math.atan2(cy2 - cy, dzS);
+
+      const roadCurve = ((cx3 - cx) / 10.0 - (cx2 - cx) / dzS);
+      const targetSteer = clp(-roadCurve * 1.4 + laneYawOff * 0.65 * dir, -0.42, 0.42);
+      tc.steerAng += (targetSteer - tc.steerAng) * Math.min(1, dt * 10);
+      tc.wheelPivots[0].rotation.y = tc.steerAng;
+      tc.wheelPivots[1].rotation.y = tc.steerAng;
+
+      const targetSuspPitch = clp(-lonAccel * 0.009, -0.055, 0.055);
+      const targetSuspRoll = clp((tc.steerAng * tc.speed * 0.045) + latVel * 0.014 * dir, -0.075, 0.075);
+      tc.suspPitch += (targetSuspPitch - tc.suspPitch) * Math.min(1, dt * 9);
+      tc.suspRoll += (targetSuspRoll - tc.suspRoll) * Math.min(1, dt * 9);
+      tc.bodyGrp.rotation.x = tc.suspPitch;
+      tc.bodyGrp.rotation.z = tc.suspRoll;
+      tc.bodyGrp.position.y = Math.sin(tc.z * 0.42) * 0.012 * clp(tc.speed / 20, 0, 1);
 
       tc.mesh.position.set(cx, cy, tc.z);
       tc.mesh.rotation.order = 'YXZ';
@@ -5018,7 +5129,7 @@
     } else {
       bodyClone.traverse((ch) => {
         const nm = (ch.name || '').toLowerCase();
-        if (/wheel|tire|tyre|rim|alloy|hub|caliper|brake|rotor|spoke|koles|shina|disk|disc|suppo/.test(nm)) ch.visible = false;
+        if (/wheel|tire|tyre|rim|alloy|hub|caliper|brake|rotor|spoke|koles|shina|disk|disc|suppo/.test(nm)) ch.visible = false; else ch.visible = true;
       });
     }
     root.add(bodyClone);
@@ -5038,11 +5149,28 @@
       RL: createAMGWheel(false),
       RR: createAMGWheel(true)
     };
-    rw.FL.group.position.set(-0.79, 0.332, -1.38);
-    rw.FR.group.position.set( 0.79, 0.332, -1.38);
-    rw.RL.group.position.set(-0.79, 0.332,  1.38);
-    rw.RR.group.position.set( 0.79, 0.332,  1.38);
-    Object.values(rw).forEach(w => root.add(w.group));
+    const rTr = useCustomRemote && typeof fitTrackEl !== 'undefined' ? parseFloat(fitTrackEl.value) : 0.79;
+    const rWb = useCustomRemote && typeof fitWbEl !== 'undefined' ? parseFloat(fitWbEl.value) : 1.38;
+    const rZs = useCustomRemote && typeof fitZShiftEl !== 'undefined' ? parseFloat(fitZShiftEl.value) : 0;
+    const rWy = useCustomRemote && typeof fitWYEl !== 'undefined' ? parseFloat(fitWYEl.value) : 0;
+    const rSc = useCustomRemote && typeof fitScaleEl !== 'undefined' ? parseFloat(fitScaleEl.value) : 1;
+    rw.FL.group.position.set(-rTr, 0.332 + rWy, -rWb + rZs);
+    rw.FR.group.position.set( rTr, 0.332 + rWy, -rWb + rZs);
+    rw.RL.group.position.set(-rTr, 0.332 + rWy,  rWb + rZs);
+    rw.RR.group.position.set( rTr, 0.332 + rWy,  rWb + rZs);
+    Object.values(rw).forEach(w => { w.group.scale.setScalar(rSc); root.add(w.group); });
+
+    if (useCustomRemote) {
+      const remCab = new THREE.Group();
+      [dashUpper, dashFront, centerConsole, steerCol, steeringWheelPivot, floor, parcelShelf, rearCushion, rearBackrest].forEach(n => {
+        if (n) {
+          const nc = n.clone(true);
+          nc.visible = true;
+          remCab.add(nc);
+        }
+      });
+      root.add(remCab);
+    }
 
     const lc = document.createElement('canvas'); lc.width = 256; lc.height = 64;
     const lctx = lc.getContext('2d');
@@ -5062,7 +5190,7 @@
       vel: new THREE.Vector3(0, 0, 0),
       quat: new THREE.Quaternion(), tQuat: new THREE.Quaternion(),
       steerL: 0, steerR: 0, tSteerL: 0, tSteerR: 0, wRot: 0, spd: 0, om: 0, brk: 0, lgt: 0, slp: 0,
-      snaps: [], avgDt: 45, lastPktAt: 0,
+      snaps: [], avgDt: 45, lastPktAt: 0, lastSeq: 0,
       pc: null, dc: null, p2pOpen: false,
       smokeCd: 0, lastSeen: performance.now()
     };
@@ -5125,6 +5253,7 @@
     mpPlayersListEl.appendChild(diag);
   }
 
+  let _mpTxSeq = 0;
   function packMyState() {
     return {
       id: mp.myId, nm: mp.myName, col: mp.myColor,
@@ -5132,6 +5261,7 @@
       vx: +state.vel.x.toFixed(2), vz: +state.vel.z.toFixed(2), om: +S.om.toFixed(3),
       qx: +state.quat.x.toFixed(3), qy: +state.quat.y.toFixed(3), qz: +state.quat.z.toFixed(3), qw: +state.quat.w.toFixed(3),
       stL: +(wheelMeshes.FL.group.rotation.y).toFixed(3),
+      seq: ++_mpTxSeq,
       stR: +(wheelMeshes.FR.group.rotation.y).toFixed(3),
       spd: Math.round(Math.hypot(state.vx, state.vz) * 3.6),
       brk: (state.brakeAnim > 0.1 || state.handbrake) ? 1 : 0,
@@ -5199,6 +5329,7 @@
         showToast('Синхронизация с ' + rc.name + ' — вы на одной полосе!', 2400);
       }
     }
+    if (p.seq !== undefined) { if (p.seq <= rc.lastSeq && (rc.lastSeq - p.seq) < 500) return; rc.lastSeq = p.seq; }
     if (p.col && p.col !== rc.color) { rc.color = p.col; rc.paintMat.color.set(p.col); }
     if (p.nm && p.nm !== rc.name) { rc.name = p.nm; rc.lastLabelSpd = -1; }
     if (rc.lastPktAt > 0) {
@@ -5543,19 +5674,24 @@
     const mySpd = Math.hypot(state.vx, state.vz);
     let hasP2P = false;
     mp.remoteCars.forEach(rc => { if (rc.p2pOpen && rc.dc && rc.dc.readyState === 'open') hasP2P = true; });
-    const sendInterval = hasP2P ? (mySpd > 0.5 ? 16 : 120) : (mySpd > 0.5 ? 34 : 220);
+    const sendInterval = hasP2P ? (mySpd > 0.3 ? 16 : 100) : (mySpd > 0.3 ? 26 : 160);
     if (now - mp.lastSendTime > sendInterval) {
       mp.lastSendTime = now;
       const pkt = { t: 'me', id: mp.myId, p: packMyState() };
+      let allP2P = mp.remoteCars.size > 0;
       if (hasP2P) {
         const raw = JSON.stringify(pkt);
         mp.remoteCars.forEach(rc => {
           if (rc.p2pOpen && rc.dc && rc.dc.readyState === 'open') {
             try { rc.dc.send(raw); mp.txCount++; } catch (e) {}
+          } else {
+            allP2P = false;
           }
         });
+      } else {
+        allP2P = false;
       }
-      if (!hasP2P || mpUiTick % 3 === 0) mpBroadcast(pkt);
+      if (!allP2P) mpBroadcast(pkt);
       mpUiTick++;
       if (mpUiTick % 12 === 0) refreshMpPlayersUI();
     }
@@ -5588,7 +5724,9 @@
           const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
           const tx = h00 * s0.x + h10 * (s0.vx * dtSec) + h01 * s1.x + h11 * (s1.vx * dtSec);
           const tz = h00 * s0.z + h10 * (s0.vz * dtSec) + h01 * s1.z + h11 * (s1.vz * dtSec);
-          rc.pos.set(tx, getTerrainHeight(tx, tz), tz);
+          const ty = getTerrainHeight(tx, tz);
+          if (rc.pos.distanceToSquared(new THREE.Vector3(tx, ty, tz)) > 250) rc.pos.set(tx, ty, tz);
+          else rc.pos.lerp(new THREE.Vector3(tx, ty, tz), 1 - Math.exp(-28 * frameDt));
           qA.set(s0.qx, s0.qy, s0.qz, s0.qw);
           qB.set(s1.qx, s1.qy, s1.qz, s1.qw);
           rc.quat.copy(qA).slerp(qB, u);
@@ -5680,7 +5818,7 @@
   const chkCustomHideFp = document.getElementById('chk-custom-hide-fp');
   const chkCustomWheels = document.getElementById('chk-custom-wheels');
 
-  const cockpitNodes = [steeringWheelPivot, handsHolder, dashUpper, dashFront, dashAlumBar, gloveDoor, gloveHandle, centerConsole, comandBezel, comandScreen, comandKnob, hoodTop, binnacleBack, clusterPlane, steerCol, shifterBase, shifterPivot, hbBase, handbrakePivot, pedalClutch, pedalBrake, pedalGas, mirrorArm, mirrorGrp, wiperLeftPivot, wiperRightPivot, floor, tunnel, firewall, headliner, parcelShelf, rearWall, rearCushion, rearBackrest, cowlDeck].filter(Boolean);
+  const cockpitNodes = [steeringWheelPivot, handsHolder, dashUpper, dashFront, dashAlumBar, gloveDoor, gloveHandle, centerConsole, comandBezel, comandScreen, comandKnob, hoodTop, binnacleBack, clusterPlane, steerCol, shifterBase, shifterPivot, hbBase, handbrakePivot, pedalClutch, pedalBrake, pedalGas, mirrorArm, mirrorGrp, wiperLeftPivot, wiperRightPivot, floor, tunnel, firewall, parcelShelf, rearWall, rearCushion, rearBackrest, cowlDeck].filter(Boolean);
 
   function syncCustomModelVisibility() {
     const useCustom = customModelLoaded;
