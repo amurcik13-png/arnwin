@@ -3667,8 +3667,10 @@
     const bta = Math.atan2(S.v, Math.max(Math.abs(S.u), 3));
     const act = (!hold && S.u > 6 && AID.steer) ? clp((Math.abs(bta) - 0.08) * 6, 0, 1) : 0;
     const targetDriftW = -clp(bta * 1.35, -0.82, 0.82) * LOCK;
-    const handPull = hold ? (-st * LOCK - w) * 145 : (act > 0.15 ? 0 : (-st * LOCK - w) * 5);
-    wv += (handPull - wv * (hold ? 22 : 16) + S.mzf * 0.5 / RATIO / 0.07 - w * (1 - act * 0.85) * (8 + 0.35 * Math.abs(S.u)) * clp(S.u / 6, 0, 1) + act * (targetDriftW - w) * 95) * dt;
+    const rollCenter = clp((Math.abs(S.u) - 1.2) / 3.0, 0, 1);
+    const handPull = hold ? (-st * LOCK - w) * 145 : (act > 0.15 ? 0 : (-st * LOCK - w) * (5 * rollCenter));
+    wv += (handPull - wv * (hold ? 22 : 16) + (S.mzf * 0.5 / RATIO / 0.07) * rollCenter - w * (1 - act * 0.85) * (8 + 0.35 * Math.abs(S.u)) * clp((Math.abs(S.u) - 1.2) / 6, 0, 1) + act * (targetDriftW - w) * 95) * dt;
+    if (!hold && rollCenter <= 0) wv *= Math.exp(-35 * dt);
     wv = clp(wv, -14, 14);
     w = clp(w + wv * dt, -LOCK, LOCK);
   }
@@ -3696,9 +3698,10 @@
     const spdScale = 1 / (1 + Math.pow(Math.abs(S.u) / 36, 1.5));
     const tg = inp * (AID.steer ? clp(dlmF / DMAX * 1.5, 0.24, 1) : clp(0.30 + 0.70 * spdScale + Math.abs(bt) * 1.2, 0.30, 1));
     const isCounter = (ti * S.om > 0.04) || (ti * bt < -0.05);
-    const sr = (ti ? (isCounter ? 6.4 : (3.0 + 2.2 * Math.abs(bt)) / (1 + Math.abs(S.u) * 0.018)) : ana ? 7.5 : 3.4 + Math.abs(S.u) * 0.04) * dt;
+    const rollReturn = clp((Math.abs(S.u) - 1.2) / 3.0, 0, 1);
+    const sr = (ti ? (isCounter ? 6.4 : (3.0 + 2.2 * Math.abs(bt)) / (1 + Math.abs(S.u) * 0.018)) : wheelDragging ? 7.5 : (3.4 + Math.abs(S.u) * 0.04) * rollReturn) * dt;
     CTL.keep = 0;
-    st += clp(tg - st, -sr, sr);
+    if (ti || wheelDragging || rollReturn > 0) st += clp(tg - st, -sr, sr);
   }
 
   // =========================================================================
@@ -4756,7 +4759,9 @@
     remoteCars: new Map(),
     lastSendTime: 0,
     autoTpDone: false,
-    lastTrfRecv: 0
+    lastTrfRecv: 0,
+    brokerIdx: 0,
+    lastHelloTime: 0
   };
   mpNickEl.value = mp.myName;
   matWhitePaint.color.set(mp.myColor);
@@ -4946,7 +4951,7 @@
   const MQTT_BROKERS = [
     'wss://broker.emqx.io:8084/mqtt',
     'wss://broker.hivemq.com:8884/mqtt',
-    'wss://test.mosquitto.org:8081'
+    'wss://test.mosquitto.org:8081/mqtt'
   ];
   const _te = new TextEncoder(), _td = new TextDecoder();
   function mqttEncodeVarInt(n) {
@@ -5012,9 +5017,10 @@
 
     mp.isHost = isHost;
     mp.roomCode = cleanCode;
+    mp.brokerIdx = bIdx;
     mp.topic = 'w204alpine/v1/' + cleanCode;
     mp.myId = 'u' + Math.random().toString(36).slice(2, 9);
-    mpStatusTag.textContent = bIdx === 0 ? 'Подключение...' : ('Сервер ' + (bIdx + 1) + '...');
+    mpStatusTag.textContent = 'Сервер ' + (bIdx + 1) + '...';
     mpStatusTag.style.color = '#fbbf24';
 
     const url = MQTT_BROKERS[bIdx];
@@ -5039,7 +5045,7 @@
         mpDisconnect();
       }
     };
-    mp.connTimeout = setTimeout(tryNextBroker, 3800);
+    mp.connTimeout = setTimeout(tryNextBroker, bIdx === 0 ? 5500 : 4200);
 
     ws.onopen = () => {
       // Send MQTT 3.1.1 CONNECT packet
@@ -5071,19 +5077,23 @@
           ws.send(mqttPacket(0x82, [subHdr, mqttEncodeStr(mp.topic), qos]));
 
           mp.connected = true;
-          mpStatusTag.textContent = 'Онлайн ✓'; mpStatusTag.style.color = '#4ade80';
+          mpStatusTag.textContent = 'Онлайн ✓ · S' + (bIdx + 1); mpStatusTag.style.color = '#4ade80';
           mpRoomCodeDisplay.textContent = cleanCode;
           mpLobbyControls.style.display = 'none';
           mpRoomActive.style.display = 'flex';
           btnOnline.classList.add('active');
           refreshMpPlayersUI();
-          showToast(isHost ? ('Комната ' + cleanCode + ' создана! Скинь ссылку другу') : ('Подключился к комнате ' + cleanCode + '!'), 2600);
-          mpBroadcast({ t: 'me', p: packMyState() });
+          showToast(isHost ? ('Комната ' + cleanCode + ' (S' + (bIdx + 1) + ') создана! Скинь ссылку') : ('В комнате ' + cleanCode + ' (S' + (bIdx + 1) + ')!'), 2600);
+          mpBroadcast({ t: 'me', id: mp.myId, p: packMyState() });
 
           if (mp.pingTimer) clearInterval(mp.pingTimer);
           mp.pingTimer = setInterval(() => {
             if (ws.readyState === 1) { try { ws.send(new Uint8Array([0xc0, 0x00])); } catch (e) {} }
           }, 18000);
+        } else if (pktType === 0x90) {
+          // SUBACK: подписка подтверждена брокером — рассылаем приветствие и своё состояние
+          mpBroadcast({ t: 'who', id: mp.myId });
+          mpBroadcast({ t: 'me', id: mp.myId, p: packMyState() });
         } else if (pktType === 0x30) {
           // PUBLISH received!
           const tLen = (data[off] << 8) | data[off + 1];
@@ -5095,6 +5105,9 @@
               const msg = JSON.parse(_td.decode(data.subarray(pOff, end)));
               if (msg && msg.id !== mp.myId) {
                 if (msg.t === 'me' && msg.p) applyRemotePacket(msg.p);
+                else if (msg.t === 'who') {
+                  mpBroadcast({ t: 'me', id: mp.myId, p: packMyState() });
+                }
                 else if (msg.t === 'trf' && !mp.isHost && Array.isArray(msg.d)) {
                   mp.lastTrfRecv = performance.now();
                   for (let k = 0; k < msg.d.length && k < trafficCars.length; k++) {
@@ -5145,7 +5158,7 @@
     showToast('Вышел из онлайн-комнаты', 1600);
   });
   document.getElementById('mp-btn-copy').addEventListener('click', () => {
-    const url = window.location.href.split('?')[0] + '?room=' + mp.roomCode;
+    const url = window.location.href.split('?')[0] + '?room=' + mp.roomCode + '&s=' + (mp.brokerIdx || 0);
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(url).then(() => showToast('Ссылка скопирована! Скинь другу', 2200)).catch(() => showToast('Код комнаты: ' + mp.roomCode, 2400));
     } else {
@@ -5195,13 +5208,15 @@
   let mpUiTick = 0, mpLastTrfSend = 0;
   function updateMultiplayer(frameDt, now) {
     if (!mp.connected) return;
-    if (now - mp.lastSendTime > 32) {
+    const mySpd = Math.hypot(state.vx, state.vz);
+    const sendInterval = mySpd > 0.8 ? 50 : 280;
+    if (now - mp.lastSendTime > sendInterval) {
       mp.lastSendTime = now;
       mpBroadcast({ t: 'me', id: mp.myId, p: packMyState() });
       mpUiTick++;
-      if (mpUiTick % 10 === 0) refreshMpPlayersUI();
+      if (mpUiTick % 6 === 0) refreshMpPlayersUI();
     }
-    if (mp.isHost && now - mpLastTrfSend > 55) {
+    if (mp.isHost && now - mpLastTrfSend > 95) {
       mpLastTrfSend = now;
       mpBroadcast({
         t: 'trf',
@@ -5274,11 +5289,13 @@
     setTimeOfDay(16.5);
     updateGearHud();
     drawInstrumentCluster(0, 900, false, false, false, false, 0, 0);
-    const urlRoom = new URLSearchParams(window.location.search).get('room');
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlRoom = urlParams.get('room');
+    const urlSrv = parseInt(urlParams.get('s') || '0', 10);
     if (urlRoom) {
       mpJoinCodeEl.value = urlRoom.toUpperCase();
       onlinePanel.classList.add('open');
-      setTimeout(() => mpStartRoom(false, urlRoom), 600);
+      setTimeout(() => mpStartRoom(false, urlRoom, isNaN(urlSrv) ? 0 : Math.max(0, Math.min(2, urlSrv))), 600);
     } else {
       showToast('Зажми R чтобы завести · 🌐 Онлайн — играть с другом · F — камера', 4600);
     }
