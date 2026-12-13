@@ -3017,15 +3017,59 @@
       function ensurePeerJS() {
         if (typeof Peer !== 'undefined') return Promise.resolve(true);
         if (peerLoadPromise) return peerLoadPromise;
-        peerLoadPromise = new Promise((resolve) => {
-          const sc = document.createElement('script');
-          sc.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
-          sc.async = true;
-          sc.onload = () => resolve(typeof Peer !== 'undefined');
-          sc.onerror = () => resolve(false);
-          document.head.appendChild(sc);
-        });
+        const cdns = [
+          'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js',
+          'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js',
+          'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js'
+        ];
+        peerLoadPromise = (async () => {
+          for (const url of cdns) {
+            const ok = await new Promise((resolve) => {
+              const sc = document.createElement('script');
+              sc.src = url;
+              sc.async = true;
+              const timer = setTimeout(() => resolve(false), 6000);
+              sc.onload = () => { clearTimeout(timer); resolve(typeof Peer !== 'undefined'); };
+              sc.onerror = () => { clearTimeout(timer); resolve(false); };
+              document.head.appendChild(sc);
+            });
+            if (ok) return true;
+          }
+          peerLoadPromise = null;
+          return false;
+        })();
         return peerLoadPromise;
+      }
+
+      const peerConfig = {
+        secure: true,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.cloudflare.com:3478' },
+            { urls: 'stun:stun.nextcloud.com:443' },
+            { urls: 'stun:global.stun.twilio.com:3478' },
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            {
+              urls: [
+                'turn:openrelay.metered.ca:80',
+                'turn:openrelay.metered.ca:443',
+                'turn:openrelay.metered.ca:443?transport=tcp'
+              ],
+              username: 'openrelayproject',
+              credential: 'openrelayproject'
+            }
+          ]
+        }
+      };
+
+      function peerErrLabel(err) {
+        const t = err && err.type ? err.type : '';
+        if (t === 'peer-unavailable') return 'Комната не найдена';
+        if (t === 'network' || t === 'server-error' || t === 'socket-error') return 'Сервер PeerJS недоступен (попробуйте VPN)';
+        if (t === 'webrtc') return 'NAT/WebRTC заблокирован';
+        if (t === 'unavailable-id') return 'Код занят, нажмите ещё раз';
+        return 'Ошибка сети' + (t ? ' (' + t + ')' : '');
       }
       const netStatusEl = document.getElementById('net-status');
       const netRoomBox = document.getElementById('net-room-box');
@@ -3134,7 +3178,7 @@
         const code = String(Math.floor(10000 + Math.random() * 89999));
         netIsHost = true;
         setNetStatus('Создание...', 'bg-amber-500/20 text-amber-300 border-amber-500/40');
-        netPeer = new Peer('boxsim3d-' + code);
+        netPeer = new Peer('boxsim3d-' + code, peerConfig);
         netPeer.on('open', () => {
           netRoomCodeEl.textContent = code;
           netRoomBox.classList.remove('hidden');
@@ -3142,7 +3186,7 @@
           setNetStatus('Ждём соперника...', 'bg-sky-500/20 text-sky-300 border-sky-500/40');
         });
         netPeer.on('connection', (conn) => setupNetConn(conn));
-        netPeer.on('error', () => setNetStatus('Ошибка сети', 'bg-rose-500/20 text-rose-300 border-rose-500/40'));
+        netPeer.on('error', (err) => setNetStatus(peerErrLabel(err), 'bg-rose-500/20 text-rose-300 border-rose-500/40'));
       });
 
       btnNetCopy.addEventListener('click', () => {
@@ -3159,12 +3203,21 @@
         if (netPeer) netPeer.destroy();
         netIsHost = false;
         setNetStatus('Подключение...', 'bg-amber-500/20 text-amber-300 border-amber-500/40');
-        netPeer = new Peer();
+        netPeer = new Peer(peerConfig);
+        let joinTimeout = setTimeout(() => {
+          if (!netConn || !netConn.open) {
+            setNetStatus('Таймаут (попробуйте VPN/другой интернет)', 'bg-rose-500/20 text-rose-300 border-rose-500/40');
+          }
+        }, 14000);
         netPeer.on('open', () => {
           const conn = netPeer.connect('boxsim3d-' + clean, { reliable: true });
+          conn.on('open', () => clearTimeout(joinTimeout));
           setupNetConn(conn);
         });
-        netPeer.on('error', () => setNetStatus('Комната не найдена', 'bg-rose-500/20 text-rose-300 border-rose-500/40'));
+        netPeer.on('error', (err) => {
+          clearTimeout(joinTimeout);
+          setNetStatus(peerErrLabel(err), 'bg-rose-500/20 text-rose-300 border-rose-500/40');
+        });
       }
       document.getElementById('btn-net-join').addEventListener('click', () => joinNetRoom(netJoinInput.value));
 
