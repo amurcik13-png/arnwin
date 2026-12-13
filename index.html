@@ -1886,7 +1886,7 @@
 
         if (f.bodyHurtTimer > 0) f.bodyHurtTimer = Math.max(0, f.bodyHurtTimer - dt);
         if (f.mode !== 'ragdoll' && f.mode !== 'getting_up' && f.mode !== 'ko') {
-          f.balance = Math.min(100, (f.balance ?? 100) + 5.5 * dt);
+          f.balance = Math.min(100, (f.balance ?? 100) + 2.4 * dt);
         }
         if (f.mode === 'ragdoll') {
           f.ragdollTimer -= dt;
@@ -2860,38 +2860,33 @@
               return;
             }
 
-            const guardBlocked = isHead && def.actionTimer <= 0 && (
-              fist.pos.distanceTo(def.nodes.lHand.pos) < 0.16 * dDef.scale ||
-              fist.pos.distanceTo(def.nodes.rHand.pos) < 0.16 * dDef.scale
+            const isStraight = atk.actionType === 'cross' || atk.actionType === 'combo';
+            const guardBlocked = isHead && isStraight && def.actionTimer <= 0 && def.balance > 15 && (
+              fist.pos.distanceTo(def.nodes.lHand.pos) < 0.115 * dDef.scale ||
+              fist.pos.distanceTo(def.nodes.rHand.pos) < 0.115 * dDef.scale
             );
             const counterMult = atk.counterWindow > 0 ? 1.4 : 1.0;
             const bodyWeakMult = isBody ? (1.0 + (1 - def.bodyIntegrity / 100) * 0.55) : 1.0;
             const zoneMult = isHead ? 1.32 : 1.0;
-            const blockMult = guardBlocked ? 0.30 : 1.0;
-            const dmg = Math.min(19, Math.max(2, Math.round(spd * 0.90 * (atk.punchPower || 1.0) * zoneMult * counterMult * bodyWeakMult * blockMult)));
+            const blockMult = guardBlocked ? 0.38 : 1.0;
+            const dmg = Math.min(19, Math.max(3, Math.round(spd * 0.95 * (atk.punchPower || 1.0) * zoneMult * counterMult * bodyWeakMult * blockMult)));
 
             def.hp = Math.max(0, def.hp - dmg);
             if (isBody && !guardBlocked) {
-              const bodyDrain = Math.round(dmg * 1.10);
+              const bodyDrain = Math.round(dmg * 1.15);
               def.bodyIntegrity = Math.max(0, def.bodyIntegrity - bodyDrain);
-              def.balance = Math.max(0, def.balance - dmg * 0.85);
+              def.balance = Math.max(0, def.balance - dmg * 1.10);
               if (dmg >= 14 || def.bodyIntegrity < 60) {
                 def.bodyHurtTimer = 0.55;
                 if (atk === player && def.bodyIntegrity < 65) showToast('Корпус пробит! (' + Math.round(def.bodyIntegrity) + '%)');
               }
             } else if (isHead && !guardBlocked) {
               def.headIntegrity = Math.max(0, def.headIntegrity - dmg);
-              def.balance = Math.max(0, def.balance - dmg * 0.95);
+              def.balance = Math.max(0, def.balance - dmg * 1.35);
             } else {
-              def.balance = Math.max(0, def.balance - dmg * 0.30);
+              def.balance = Math.max(0, def.balance - dmg * 0.75);
             }
             updateHpHud();
-            if (state.onlineEnabled && atk === player && netConn && netConn.open) {
-              const dv = new THREE.Vector3().subVectors(def.nodes.chest.pos, atk.nodes.chest.pos).setY(0).normalize();
-              const willKD = !guardBlocked && def.balance <= 0;
-              const willKO = def.hp <= 0 || def.knockdowns + (willKD ? 1 : 0) >= 3;
-              sendNet({ type: 'hit', dmg, isHead, isBody, guardBlocked, impX: dv.x, impZ: dv.z, kd: willKD, ko: willKO });
-            }
 
             const dirVec = new THREE.Vector3().subVectors(def.nodes.chest.pos, atk.nodes.chest.pos).setY(0).normalize();
             const isFullCharge = (atk.lastChargePct || 0) >= 0.82;
@@ -2899,6 +2894,12 @@
               isFullCharge && atk.counterWindow > 0 &&
               (atk.actionType === 'hook' || atk.actionType === 'uppercut') &&
               spd >= 5.2 && (def.headIntegrity < 80 || Math.random() < 0.35);
+            const willKD = def.balance <= 0;
+            const willKO = isIdealOneShotKO || def.hp <= 0 || def.knockdowns + (willKD ? 1 : 0) >= 3;
+
+            if (state.onlineEnabled && atk === player && netConn && netConn.open) {
+              sendNet({ type: 'hit', dmg, isHead, isBody, guardBlocked, impX: dirVec.x, impZ: dirVec.z, kd: willKD && !willKO, ko: willKO });
+            }
 
             if (isIdealOneShotKO) {
               def.hp = 0;
@@ -2909,8 +2910,8 @@
             } else if (def.hp <= 0 || def.knockdowns >= 3) {
               state.slowMoTimer = 0.35;
               triggerKnockout(def, dirVec.z, dirVec.x);
-            } else if (!guardBlocked && def.balance <= 0) {
-              triggerKnockdown(def, dirVec.z, Math.min(1.25, dmg / 18), dirVec.x);
+            } else if (willKD) {
+              triggerKnockdown(def, dirVec.z, Math.min(1.25, dmg / 16), dirVec.x);
               showToast((atk === player ? 'НОКДАУН! ' : 'ТЫ В НОКДАУНЕ! ') + '(' + def.knockdowns + '/3)');
             } else {
               const impScale = guardBlocked ? 0.12 : 0.24;
@@ -3160,7 +3161,7 @@
         setNetStatus('Подключение...', 'bg-amber-500/20 text-amber-300 border-amber-500/40');
         netPeer = new Peer();
         netPeer.on('open', () => {
-          const conn = netPeer.connect('boxsim3d-' + clean, { reliable: false });
+          const conn = netPeer.connect('boxsim3d-' + clean, { reliable: true });
           setupNetConn(conn);
         });
         netPeer.on('error', () => setNetStatus('Комната не найдена', 'bg-rose-500/20 text-rose-300 border-rose-500/40'));
